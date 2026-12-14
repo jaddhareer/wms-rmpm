@@ -31,8 +31,11 @@ class Dashboard {
         $bin = strtoupper(trim($bin));
 
         foreach (self::LOCATIONS as $key => $location) {
-            if (in_array($bin, $location['bins'] ?? [], true)) {
-                return $key;
+            foreach ($location['bins'] ?? [] as $prefix) {
+                // Cocok jika sama persis ("FLOOR 50") ATAU diawali prefix + spasi/strip ("FLOOR 50 A", "FLOOR 50-SELATAN")
+                if ($bin === $prefix || str_starts_with($bin, $prefix . ' ') || str_starts_with($bin, $prefix . '-')) {
+                    return $key;
+                }
             }
         }
 

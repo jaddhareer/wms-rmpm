@@ -149,7 +149,7 @@ out('Waktu    : ' . date('Y-m-d H:i:s'));
 // 2. Pindahkan, di dalam satu DB transaction
 // -----------------------------------------------------------------------------------------
 
-$sourceWhere = "(s.bin IN ('FLOOR 50', 'FLOOR 40') OR s.bin LIKE 'E-%' OR s.bin LIKE 'F-%')";
+$sourceWhere = "(s.bin LIKE 'FLOOR 50%' OR s.bin LIKE 'FLOOR 40%' OR s.bin LIKE 'E-%' OR s.bin LIKE 'F-%')";
 $excludedIn  = implode(', ', array_fill(0, count(EXCLUDED_ITEMS), '?')); // "?, ?" -> diisi EXCLUDED_ITEMS
 
 try {
