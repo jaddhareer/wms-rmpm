@@ -1,4 +1,4 @@
-import { setContent, q, escapeHtml, binDatalistHtml, fetchPallet, emptyRowHtml, formatNumber, sumByUnit, debounce } from "../utilities/tools.js";
+import { setContent, q, escapeHtml, binDatalistHtml, fetchPallet, emptyRowHtml, formatNumber, sumByUnit } from "../utilities/tools.js";
 import { apiFetch } from "../utilities/auth.js";
 import { toast } from "../utilities/toast.js";
 import { openPalletChecklist } from "../utilities/palletChecklist.js";
@@ -8,19 +8,26 @@ import { scanButtonHtml } from "../utilities/scanner.js";
 import { binButtonsHtml } from "../utilities/binPicker.js";
 
 // Alur: scan Source Bin (isi satu bin) atau Item Code (pallet item itu di semua bin) -> popup
-// checklist -> pallet yang dicentang masuk tabel "Pallet Dipindah" -> isi Target Bin -> Move.
+// checklist -> pallet yang dicentang masuk tabel "Pallet Dipindah" -> isi Target Bin (global
+// untuk semua baris, atau isi Target Bin per baris di tabel) -> Move.
 // Satu Move = satu dokumen MUTASI untuk semua baris (BinToBin.php). Per baris:
 //   qty = isi pallet  -> Pindah utuh (pallet ikut pindah bin), atau Gabung
 //   qty lebih kecil   -> bagian itu Gabung ke pallet item & exp sama di Target Bin, atau Pallet baru
 
 // Pallet yang akan dipindah (baris StockController) + isian per baris:
-//   available = isi pallet saat dipilih, qty = yang dipindah, target = '' | nomor pallet | NEW_PALLET,
+//   available = isi pallet saat dipilih, qty = yang dipindah, target_bin = '' | kode bin baris,
+//   target = '' | nomor pallet | NEW_PALLET,
 //   targetChosen = true kalau Pallet Tujuan dipilih sendiri oleh operator (lihat targetOptions)
 let list = [];
 
-// Pallet berisi di target bin (semua item). Calon pallet tujuan gabung = yang item + exp-nya sama.
-let targetBinPallets = [];
-let targetRequestId = 0;
+// true setelah Move ditolak karena ada baris yang target bin efektifnya kosong (seperti di Inbound.js).
+let showBinErrors = false;
+
+// Cache pallet berisi per target bin: Map<bin, array of pallets>.
+// Memungkinkan tiap baris memiliki Target Bin berbeda tanpa saling menimpa.
+const targetBinCache = new Map();
+const targetBinRequests = new Map();
+const targetTimers = new Map();
 let sourceRequestId = 0;
 
 // Nilai pilihan Pallet Tujuan "Pallet baru" (sama dengan yang dibaca BinToBin.php):
@@ -35,7 +42,11 @@ export function hasUnsubmitted(){
 // params dari router. Dibuka dari popup Stock Overview -> { item, exp, pallet }:
 // pallet itu langsung masuk daftar, operator tinggal mengisi Target Bin.
 export function bintobin(params = {}){
-    targetBinPallets = [];
+    showBinErrors = false;
+    targetBinCache.clear();
+    targetBinRequests.clear();
+    targetTimers.forEach(timer => clearTimeout(timer));
+    targetTimers.clear();
 
     setContent(`
         <div class="page-header"><h2>Bin to Bin</h2></div>
@@ -57,14 +68,14 @@ export function bintobin(params = {}){
                     </div>
                 </div>
                 <div class="field">
-                    <label for="target-bin">Target Bin</label>
+                    <label for="target-bin">Target Bin (Semua Baris)</label>
                     <div class="input-group">
-                        <input type="text" id="target-bin" list="bin-options" placeholder="A-01-A-02">
+                        <input type="text" id="target-bin" list="bin-options" placeholder="opsional jika diisi per baris">
                         ${binButtonsHtml('target-bin')}
                     </div>${binDatalistHtml()}
                 </div>
             </div>
-            <p class="hint mt">Scan Source Bin (isi satu bin rak) atau Item Code (pallet item itu di semua bin, termasuk floor), lalu centang pallet yang dipindah.</p>
+            <p class="hint mt">Scan Source Bin (isi satu bin rak) atau Item Code (pallet item itu di semua bin, termasuk floor), lalu centang pallet yang dipindah. Isi Target Bin di atas untuk semua baris, atau isi langsung per baris di tabel.</p>
         </section>
 
         <section class="card">
@@ -78,7 +89,7 @@ export function bintobin(params = {}){
                     <thead>
                         <tr>
                             <th>Item Code</th><th>Description</th><th>Exp Date</th><th class="num">Pallet</th><th>Source Bin</th>
-                            <th class="num">Isi Pallet</th><th class="num">Qty</th><th>UoM</th><th>Pallet Tujuan</th><th>Remark</th><th></th>
+                            <th class="num">Isi Pallet</th><th class="num">Qty</th><th>UoM</th><th>Target Bin</th><th>Pallet Tujuan</th><th>Remark</th><th></th>
                         </tr>
                     </thead>
                     <tbody id="list-body"></tbody>
@@ -109,19 +120,20 @@ export function bintobin(params = {}){
         onSelect: (material) => loadPallets('item', material.item_code),
     });
 
-    // Target Bin berubah: pilihan Pallet Tujuan langsung menyesuaikan (bin sama / beda), lalu
-    // isi target bin dimuat (debounce) untuk calon pallet Gabung.
-    const debouncedLoadTarget = debounce(loadTargetPallets);
+    // Target Bin global berubah: baris yang kolom bin-nya kosong mengikuti target global ini.
     q('#target-bin').addEventListener('input', () => {
-        targetBinPallets = [];
-        targetRequestId++; // isi target bin lama yang masih dimuat tidak dipakai lagi
+        const bin = targetBin();
+        syncRowBinInputs();
         renderAllTargets();
-        debouncedLoadTarget();
+        scheduleLoadTargetBin(bin);
+    });
+    q('#target-bin').addEventListener('change', () => {
+        q('#target-bin').value = targetBin();
     });
 
     // Event delegation di tbody: baris digambar ulang setiap renderList().
-    q('#list-body').addEventListener('input', handleQtyInput);
-    q('#list-body').addEventListener('change', handleTargetChange);
+    q('#list-body').addEventListener('input', handleRowInput);
+    q('#list-body').addEventListener('change', handleRowChange);
     q('#list-body').addEventListener('click', handleDeleteRow);
     q('#btn-move').addEventListener('click', handleMove);
 
@@ -214,7 +226,7 @@ function addPallets(pallets){
 
     for (const pallet of added) {
         const available = parseFloat(pallet.qty_actual);
-        list.push({ ...pallet, available, qty: available, target: '', targetChosen: false });
+        list.push({ ...pallet, available, qty: available, target_bin: '', target: '', targetChosen: false });
     }
 
     toast(`${added.length} pallet ditambahkan ke daftar`, 'success');
@@ -232,33 +244,41 @@ function addPallets(pallets){
     return true;
 }
 
-// Isi target bin dicari setiap kali Target Bin berubah (lewat debounce).
-// requestId: jawaban lama yang datang terlambat (bin sudah diganti) diabaikan.
-async function loadTargetPallets(){
-    const myRequest = ++targetRequestId;
-    const targetBin = q('#target-bin')?.value.trim();
+// Isi target bin dimuat per nama bin (di-debounce per bin) untuk calon pallet Gabung.
+function scheduleLoadTargetBin(bin){
+    if (!bin) return;
+    clearTimeout(targetTimers.get(bin));
+    targetTimers.set(bin, setTimeout(() => {
+        targetTimers.delete(bin);
+        loadTargetPallets(bin);
+    }, 300));
+}
 
-    if (!targetBin) {
-        targetBinPallets = [];
-        renderAllTargets();
-        return;
-    }
+async function loadTargetPallets(bin){
+    if (!bin) return;
+    const myRequest = (targetBinRequests.get(bin) ?? 0) + 1;
+    targetBinRequests.set(bin, myRequest);
 
     try {
-        const response = await apiFetch(`controller/StockController.php?source_bin=${encodeURIComponent(targetBin)}`);
+        const response = await apiFetch(`controller/StockController.php?source_bin=${encodeURIComponent(bin)}`);
         const data = await response.json();
-        if (myRequest !== targetRequestId) return;
-        targetBinPallets = Array.isArray(data) ? data : [];
+        if (targetBinRequests.get(bin) !== myRequest) return;
+        targetBinCache.set(bin, Array.isArray(data) ? data : []);
     } catch (err) {
-        if (myRequest !== targetRequestId) return;
-        targetBinPallets = [];
-        toast('Gagal memuat isi target bin: ' + err.message, 'error');
+        if (targetBinRequests.get(bin) !== myRequest) return;
+        targetBinCache.set(bin, []);
+        toast(`Gagal memuat isi target bin ${bin}: ` + err.message, 'error');
     }
     renderAllTargets();
 }
 
 function targetBin(){
     return q('#target-bin')?.value.trim().toUpperCase() ?? '';
+}
+
+// Target bin efektif satu baris: pakai input baris jika diisi, kalau kosong ikut Target Bin global.
+function effectiveTargetBin(row){
+    return (row.target_bin || targetBin()).trim().toUpperCase();
 }
 
 // Qty lebih kecil dari isi pallet = pindah sebagian: bagian itu digabung ke pallet tujuan,
@@ -270,14 +290,18 @@ function isPartial(row){
 // Source dan Target Bin sama (mis. dua pallet di FLOOR 40): pindah / pecah tidak mengubah
 // apa pun, yang berlaku hanya gabung ke pallet lain di bin itu.
 function isSameBin(row){
-    const target = targetBin();
+    const target = effectiveTargetBin(row);
     return target !== '' && String(row.bin).trim().toUpperCase() === target;
 }
 
-// Calon pallet tujuan: pallet item + exp yang sama di target bin, selain pallet asal. Pallet
-// yang ada di daftar ini tidak ikut (ia sendiri sedang dipindah, urutannya jadi membingungkan).
+// Calon pallet tujuan: pallet item + exp yang sama di target bin baris ini, selain pallet asal.
+// Pallet yang ada di daftar ini tidak ikut (ia sendiri sedang dipindah, urutannya jadi membingungkan).
 function targetCandidates(row){
-    return targetBinPallets.filter(p =>
+    const bin = effectiveTargetBin(row);
+    if (!bin) return [];
+
+    const binPallets = targetBinCache.get(bin) ?? [];
+    return binPallets.filter(p =>
         p.item_code === row.item_code && p.exp_date === row.exp_date
         && Number(p.pallet_number) !== Number(row.pallet_number)
         && !list.some(other => samePallet(other, p)));
@@ -330,6 +354,7 @@ function targetOptionsHtml(row){
 
 // Pesan kalau baris ini belum bisa dipindah, atau null.
 function rowProblem(row){
+    if (!effectiveTargetBin(row)) return 'target bin wajib diisi (di atas atau di baris ini)';
     if (!(row.qty > 0)) return 'quantity harus lebih dari 0';
     if (row.qty > row.available + 0.0005) return `quantity melebihi isi pallet (${formatNumber(row.available)} ${row.uom_fisik})`;
     if (isSameBin(row) && !row.target) return 'source dan target bin sama, dan tidak ada pallet yang bisa digabung';
@@ -347,9 +372,12 @@ function renderList(){
     renderTotal();
 
     if (list.length === 0) {
-        q('#list-body').innerHTML = emptyRowHtml(11, 'Belum ada pallet. Scan Source Bin / Item Code, centang pallet, lalu klik Add.');
+        q('#list-body').innerHTML = emptyRowHtml(12, 'Belum ada pallet. Scan Source Bin / Item Code, centang pallet, lalu klik Add.');
         return;
     }
+
+    const globalBin = targetBin();
+    const binPlaceholder = globalBin ? `ikut ${globalBin}` : 'wajib diisi';
 
     q('#list-body').innerHTML = list.map((row, index) => `
         <tr>
@@ -367,6 +395,16 @@ function renderList(){
             </td>
             <td>${escapeHtml(row.uom_fisik)}</td>
             <td>
+                <div class="input-group cell-bin">
+                    <input type="text" id="row-bin-${index}"
+                           class="cell-row-bin${showBinErrors && !effectiveTargetBin(row) ? ' is-invalid' : ''}"
+                           data-index="${index}" list="bin-options" value="${escapeHtml(row.target_bin)}"
+                           placeholder="${escapeHtml(binPlaceholder)}"
+                           aria-label="Target bin pallet ${escapeHtml(row.pallet_number)} exp ${escapeHtml(row.exp_date)}">
+                    ${binButtonsHtml(`row-bin-${index}`)}
+                </div>
+            </td>
+            <td>
                 <select class="cell-target" data-index="${index}" aria-label="Pallet tujuan pallet ${escapeHtml(row.pallet_number)}">
                     ${targetOptionsHtml(row)}
                 </select>
@@ -377,8 +415,23 @@ function renderList(){
     `).join('');
 }
 
-// Gambar ulang pilihan Pallet Tujuan satu baris / semua baris (qty atau Target Bin berubah).
-// Hanya <select>-nya, supaya isian qty yang sedang diketik tidak kehilangan fokus.
+// Perbarui placeholder & tanda invalid input bin tiap baris saat Target Bin global berubah,
+// tanpa menggambar ulang tabel.
+function syncRowBinInputs(){
+    if (!q('#list-body')) return;
+    const globalBin = targetBin();
+    const placeholder = globalBin ? `ikut ${globalBin}` : 'wajib diisi';
+
+    list.forEach((row, index) => {
+        const input = q(`#row-bin-${index}`);
+        if (!input) return;
+        input.placeholder = placeholder;
+        input.classList.toggle('is-invalid', showBinErrors && !effectiveTargetBin(row));
+    });
+}
+
+// Gambar ulang pilihan Pallet Tujuan satu baris / semua baris (qty, Target Bin global,
+// atau Target Bin baris berubah). Hanya <select>-nya, supaya isian yang sedang diketik tidak kehilangan fokus.
 function renderTarget(index){
     const select = q(`#list-body .cell-target[data-index="${index}"]`);
     if (select) select.innerHTML = targetOptionsHtml(list[index]);
@@ -389,24 +442,50 @@ function renderAllTargets(){
     list.forEach((_, index) => renderTarget(index));
 }
 
-// Qty diubah -> simpan ke state, sesuaikan pilihan Pallet Tujuan baris itu dan total.
-function handleQtyInput(e){
-    const input = e.target.closest('.cell-qty');
-    const row = input && list[Number(input.dataset.index)];
-    if (!row) return;
+// Input di dalam tabel: qty atau Target Bin per baris.
+function handleRowInput(e){
+    const qtyInput = e.target.closest('.cell-qty');
+    if (qtyInput) {
+        const index = Number(qtyInput.dataset.index);
+        const row = list[index];
+        if (!row) return;
 
-    row.qty = parseFloat(input.value); // NaN kalau dikosongkan
-    input.classList.toggle('is-invalid', !(row.qty > 0) || row.qty > row.available + 0.0005);
-    renderTarget(Number(input.dataset.index));
-    renderTotal();
+        row.qty = parseFloat(qtyInput.value); // NaN kalau dikosongkan
+        qtyInput.classList.toggle('is-invalid', !(row.qty > 0) || row.qty > row.available + 0.0005);
+        renderTarget(index);
+        renderTotal();
+        return;
+    }
+
+    const binInput = e.target.closest('.cell-row-bin');
+    if (binInput) {
+        const index = Number(binInput.dataset.index);
+        const row = list[index];
+        if (!row) return;
+
+        row.target_bin = binInput.value.trim().toUpperCase();
+        binInput.classList.toggle('is-invalid', showBinErrors && !effectiveTargetBin(row));
+        renderTarget(index);
+        scheduleLoadTargetBin(effectiveTargetBin(row));
+    }
 }
 
-function handleTargetChange(e){
+// Perubahan selesai di tabel: Pallet Tujuan dipilih atau input bin per baris kehilangan fokus.
+function handleRowChange(e){
     const select = e.target.closest('.cell-target');
-    const row = select && list[Number(select.dataset.index)];
-    if (row) {
-        row.target = select.value;
-        row.targetChosen = true;
+    if (select) {
+        const row = list[Number(select.dataset.index)];
+        if (row) {
+            row.target = select.value;
+            row.targetChosen = true;
+        }
+        return;
+    }
+
+    const binInput = e.target.closest('.cell-row-bin');
+    if (binInput) {
+        const row = list[Number(binInput.dataset.index)];
+        if (row) binInput.value = row.target_bin;
     }
 }
 
@@ -419,19 +498,24 @@ function handleDeleteRow(e){
 }
 
 async function handleMove(){
-    const target = targetBin();
+    const globalBin = targetBin();
 
     if (list.length === 0) {
         toast('Belum ada pallet yang dipilih', 'warning');
         return;
     }
-    if (!target) {
-        toast('Isi Target Bin dulu', 'warning');
-        q('#target-bin').focus();
+
+    // Pastikan setiap baris punya target bin (dari input baris sendiri atau dari Target Bin global).
+    const emptyBins = list.filter(row => !effectiveTargetBin(row)).length;
+    if (emptyBins > 0) {
+        showBinErrors = true;
+        syncRowBinInputs();
+        toast(`${emptyBins} pallet belum diisi target bin-nya (isi Target Bin di atas atau per baris)`, 'warning');
+        q('#list-body .cell-row-bin.is-invalid')?.focus();
         return;
     }
 
-    // Pilihan Pallet Tujuan disesuaikan dulu dengan Target Bin & qty terakhir, lalu dicek.
+    // Pilihan Pallet Tujuan disesuaikan dulu dengan target bin & qty terakhir, lalu dicek.
     renderAllTargets();
     const invalid = list.findIndex(row => rowProblem(row) !== null);
     if (invalid >= 0) {
@@ -441,12 +525,12 @@ async function handleMove(){
         return;
     }
 
-    // Satu target bin untuk semua baris. Per baris: identitas pallet + bin asal + qty + pallet
-    // tujuan (kosong = pindah utuh, nomor = gabung, 'new' = pecah). Qty SAP dihitung server.
+    // Target bin per baris dikirim (fallback ke global jika kosong). Qty SAP dihitung server.
     const body = {
-        target_bin: target,
+        target_bin: globalBin,
         items: list.map(row => ({
             source_bin:    row.bin,
+            target_bin:    effectiveTargetBin(row),
             item_code:     row.item_code,
             exp_date:      row.exp_date,
             pallet_number: Number(row.pallet_number),
@@ -469,9 +553,12 @@ async function handleMove(){
         if (result.success) {
             toast(result.message, 'success');
             list = [];
+            showBinErrors = false;
             q('#target-bin').value = '';
-            targetBinPallets = [];
-            targetRequestId++; // isi target bin yang masih dimuat tidak dipakai lagi
+            targetBinCache.clear();
+            targetBinRequests.clear();
+            targetTimers.forEach(timer => clearTimeout(timer));
+            targetTimers.clear();
             renderList();
             q('#source-bin').focus();
         } else {

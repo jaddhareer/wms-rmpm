@@ -94,7 +94,7 @@ export function setInputValue(input, value){
 
 // Saran bin yang muncul di semua input bin (lewat <datalist>).
 // Ubah di SATU tempat ini kalau penulisan bin floor di lapangan berbeda.
-export const BIN_SUGGESTIONS = ['FLOOR 40', 'FLOOR 50', 'STAGE'];
+export const BIN_SUGGESTIONS = ['FLOOR 40 TIMUR BC', 'FLOOR 40 TIMUR D', 'FLOOR 40 BARAT', 'FLOOR 40 SELATAN', 'FLOOR 40 STAGING', 'FLOOR 40 LOADING', 'FLOOR 50 FK', 'FLOOR 50 LOADING', 'STICKER', 'STAGE'];
 
 // <datalist> berisi BIN_SUGGESTIONS. Pasangkan dengan <input list="bin-options">.
 // Datalist hanya memberi saran: operator tetap bisa mengetik bin rak seperti A-01-B-02.

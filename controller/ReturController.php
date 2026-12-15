@@ -17,12 +17,12 @@
 // diabaikan), beratnya harus kurang dari 1 unit (faktor pallet asal).
 //
 // Unit tidak utuh TIDAK masuk pallet asal, karena faktor konversi disimpan per pallet: kalau masuk,
-// outbound berikutnya akan menghitung 1 ROLL kecil = 35,5 KG. Semua unit tidak utuh dari satu pallet
-// asal di satu submit masuk SATU pallet sisa (nomor pallet baru, item & exp sama, bin sama dengan
-// pallet asal): qty = jumlah unit, qty SAP = total berat, faktor = rata-rata berat per unit.
-// Di ledger tetap satu baris per unit (qty 1, qty SAP = beratnya): pallet_number = pallet asal
-// (supaya batas retur dokumen outbound tetap terhitung), destination_pallet = pallet sisa, dan remark
-// diawali RETUR_PARTIAL_MARK supaya unit tidak utuh bisa dihitung dari Histori / export.
+// outbound berikutnya akan menghitung 1 ROLL kecil = 35,5 KG. Setiap unit tidak utuh dibuatkan SATU
+// baris stok dan nomor pallet sisa sendiri (item & exp sama, bin sama dengan pallet asal):
+// qty_actual = 1, conversion_factor (qty per UoM) = berat unit itu, qty_sap = berat unit itu.
+// Di ledger juga satu baris per unit (qty 1, qty SAP = beratnya): pallet_number = pallet asal
+// (supaya batas retur dokumen outbound tetap terhitung), destination_pallet = pallet sisa masing-masing,
+// dan remark diawali RETUR_PARTIAL_MARK supaya unit tidak utuh bisa dihitung dari Histori / export.
 
 header('Content-Type: application/json');
 
@@ -99,7 +99,7 @@ try {
     $returnedNow = [];      // qty fisik
     $returnedSapNow = [];   // qty SAP
 
-    // Unit tidak utuh per pallet asal, dibuatkan pallet sisa setelah semua baris dicek.
+    // Unit tidak utuh per pallet asal, dibuatkan pallet sisa masing-masing setelah semua baris dicek.
     $partialGroups = [];    // "item|exp|pallet" -> ['line', 'bin_input', 'weights' => [...]]
 
     $transactionCode = generateTxnId($conn, 'RETUR');
@@ -216,7 +216,8 @@ try {
         $returnedSapNow[$key] = ($returnedSapNow[$key] ?? 0) + $qtySap;
     }
 
-    // 7. Pallet sisa: satu per pallet asal, berisi semua unit tidak utuh pallet itu.
+    // 7. Pallet sisa: setiap unit tidak utuh dibuatkan baris stok dan nomor pallet sendiri,
+    //    dengan qty_actual = 1, conversion_factor (qty per UoM) = berat unit itu, dan qty_sap = berat unit itu.
     $sisaInfo = [];
     foreach ($partialGroups as $group) {
         $line = $group['line'];
@@ -239,24 +240,22 @@ try {
             throw new Exception("Pallet {$line['pallet_number']} ($itemCode) sudah kosong, bin tujuan wajib diisi");
         }
 
-        $count = count($group['weights']);
-        $totalSap = round(array_sum($group['weights']), QTY_SAP_DECIMALS);
-        $sisaPallet = generatePalletNumber($conn, $itemCode, $expDate);
-
-        $sisa = new Stock($conn);
-        $sisa->setItemCode($itemCode);
-        $sisa->setExpDate($expDate);
-        $sisa->setPalletNumber($sisaPallet);
-        $sisa->setSupplier($pallet['supplier']);
-        $sisa->setBin($bin);
-        $sisa->setQtyActual($count);
-        $sisa->setConversionFactor(round($totalSap / $count, 4));   // rata-rata berat per unit
-        $sisa->setQtySap($totalSap);                                // total berat persis
-        $sisa->setRemark(RETUR_PARTIAL_MARK . " Retur $transactionCode dari pallet {$line['pallet_number']}");
-        $sisa->stockin();
-
-        // Ledger: satu baris per unit, supaya berat tiap unit tetap tercatat.
         foreach ($group['weights'] as $weight) {
+            $sisaPallet = generatePalletNumber($conn, $itemCode, $expDate);
+
+            $sisa = new Stock($conn);
+            $sisa->setItemCode($itemCode);
+            $sisa->setExpDate($expDate);
+            $sisa->setPalletNumber($sisaPallet);
+            $sisa->setSupplier($pallet['supplier']);
+            $sisa->setBin($bin);
+            $sisa->setQtyActual(1);
+            $sisa->setConversionFactor($weight);
+            $sisa->setQtySap($weight);
+            $sisa->setRemark(RETUR_PARTIAL_MARK . " Retur $transactionCode dari pallet {$line['pallet_number']}");
+            $sisa->stockin();
+
+            // Ledger: satu baris per unit, destination_pallet menunjuk ke pallet sisa masing-masing.
             $ledger = new Transactions($conn);
             $ledger->setTransactionCode($transactionCode);
             $ledger->setTransactionType('RETUR');
@@ -272,10 +271,10 @@ try {
             $ledger->setUserId($userId);
             $ledger->setRemark(RETUR_PARTIAL_MARK . ' ' . $remark);
             $ledger->save();
-        }
 
-        $sisaInfo[] = "$itemCode pallet $sisaPallet di $bin ($count {$line['uom_fisik']}, "
-            . formatQtySap($totalSap) . " {$line['uom_sap']})";
+            $sisaInfo[] = "$itemCode pallet $sisaPallet di $bin (1 {$line['uom_fisik']}, "
+                . formatQtySap($weight) . " {$line['uom_sap']})";
+        }
     }
 
     $conn->commit();

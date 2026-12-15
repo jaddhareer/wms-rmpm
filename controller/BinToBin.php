@@ -1,7 +1,8 @@
 <?php
 
-// Bin to Bin: satu atau beberapa pallet ke SATU target bin, satu dokumen MUTASI (satu kode,
-// satu baris ledger per pallet). Kalau satu pallet gagal, semuanya di-rollback.
+// Bin to Bin: satu atau beberapa pallet ke satu atau beberapa target bin, satu dokumen MUTASI
+// (satu kode, satu baris ledger per pallet). Kalau satu pallet gagal, semuanya di-rollback.
+// Target bin bisa diisi global di field Target Bin, atau per baris di tabel (isi baris menimpa global).
 // Tiap pallet punya cara sendiri:
 //   1. Pallet utuh pindah bin (target_pallet kosong): baris stock hanya berganti bin.
 //   2. Gabung ke pallet lain (target_pallet = nomor pallet): sebagian/semua isi pallet asal
@@ -18,8 +19,9 @@
 //
 // Body POST (JSON):
 // {
-//   "target_bin": "A-01-A-02",
-//   "items": [ { source_bin, item_code, exp_date, pallet_number,
+//   "target_bin": "A-01-A-02", // opsional jika semua baris mengisi target_bin sendiri
+//   "items": [ { source_bin, target_bin (opsional jika target_bin global diisi),
+//                item_code, exp_date, pallet_number,
 //                qty_actual (kosong = semua isi pallet),
 //                target_pallet (kosong = pindah utuh, nomor = gabung, 'new' = pallet baru) }, ... ]
 // }
@@ -35,22 +37,30 @@ $userId = requireLogin('bintobin');
 
 $data = readJsonBody();
 
-$targetBin = strtoupper(sanitize($data['target_bin'] ?? ''));
+$globalTargetBin = strtoupper(sanitize($data['target_bin'] ?? ''));
 $items = is_array($data['items'] ?? null) ? $data['items'] : [$data];
 
-if ($targetBin === '') {
-    jsonResponse(['success' => false, 'error' => 'Target bin wajib diisi'], 400);
-}
 if (count($items) === 0) {
     jsonResponse(['success' => false, 'error' => 'Belum ada pallet yang dipilih'], 400);
 }
 
-// Isian per pallet dirapikan dulu. Pallet yang sama tidak boleh muncul dua kali.
+// Isian per pallet dirapikan dulu. Target bin baris memakai isian baris jika ada, atau fallback ke global.
+// Pallet yang sama tidak boleh muncul dua kali.
 $moves = [];
 $seen = [];
+$multi = count($items) > 1;
 foreach ($items as $index => $item) {
+    $rowTargetBin = strtoupper(sanitize($item['target_bin'] ?? ''));
+    $effectiveTargetBin = $rowTargetBin !== '' ? $rowTargetBin : $globalTargetBin;
+
+    if ($effectiveTargetBin === '') {
+        $prefix = $multi ? 'Baris ' . ($index + 1) . ': ' : '';
+        jsonResponse(['success' => false, 'error' => $prefix . 'Target bin wajib diisi'], 400);
+    }
+
     $move = [
         'source_bin'    => strtoupper(sanitize($item['source_bin'] ?? '')),
+        'target_bin'    => $effectiveTargetBin,
         'item_code'     => sanitize($item['item_code'] ?? ''),
         'exp_date'      => sanitize($item['exp_date'] ?? ''),
         'pallet_number' => (int) ($item['pallet_number'] ?? 0),
@@ -70,8 +80,9 @@ foreach ($items as $index => $item) {
 // Pindahkan satu pallet (aturan 1-3 di atas) dan tulis satu baris ledger.
 // Mengembalikan ['message' => ..., 'kind' => 'move'|'merge'|'new', 'label' => pallet baru untuk label].
 // Pelanggaran aturan dilempar sebagai Exception (pemanggil menambah nomor baris & rollback).
-function movePallet(PDO $conn, string $transactionCode, int $userId, string $targetBin, array $m): array {
+function movePallet(PDO $conn, string $transactionCode, int $userId, array $m): array {
     $sourceBin    = $m['source_bin'];
+    $targetBin    = $m['target_bin'];
     $itemCode     = $m['item_code'];
     $expDate      = $m['exp_date'];
     $palletNumber = $m['pallet_number'];
@@ -259,12 +270,11 @@ try {
     $conn->beginTransaction();
 
     $transactionCode = generateTxnId($conn, 'MUTASI');
-    $multi = count($moves) > 1;
 
     $results = [];
     foreach ($moves as $index => $move) {
         try {
-            $results[] = movePallet($conn, $transactionCode, $userId, $targetBin, $move);
+            $results[] = movePallet($conn, $transactionCode, $userId, $move);
         } catch (Exception $e) {
             // Nomor baris = urutan di tabel Pallet Dipindah, supaya operator tahu baris mana.
             throw new Exception(($multi ? 'Baris ' . ($index + 1) . ': ' : '') . $e->getMessage());
@@ -276,15 +286,19 @@ try {
     if (!$multi) {
         $message = $results[0]['message'];
     } else {
-        // Ringkasan per cara + nomor pallet baru (untuk label pallet fisiknya).
+        // Ringkasan per cara + tujuan + nomor pallet baru (untuk label pallet fisiknya).
         $count = fn($kind) => count(array_filter($results, fn($r) => $r['kind'] === $kind));
         $parts = array_filter([
             $count('move')  ? $count('move') . ' pindah utuh' : '',
             $count('merge') ? $count('merge') . ' digabung' : '',
             $count('new')   ? $count('new') . ' pallet baru' : '',
         ]);
+        $uniqueTargets = array_values(array_unique(array_column($moves, 'target_bin')));
+        $targetText = count($uniqueTargets) === 1
+            ? $uniqueTargets[0]
+            : implode(', ', $uniqueTargets);
         $labels = array_filter(array_column($results, 'label'));
-        $message = count($results) . " pallet ke $targetBin (" . implode(', ', $parts) . ')'
+        $message = count($results) . " pallet ke $targetText (" . implode(', ', $parts) . ')'
             . ($labels ? '. Pallet baru: ' . implode('; ', $labels) : '');
     }
 

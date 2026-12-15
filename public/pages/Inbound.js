@@ -12,11 +12,12 @@ const MATERIAL_API = 'controller/MaterialController.php';
 const PALLET_COUNT_MAX = 100;
 
 // Pallet yang sudah di-Add tapi belum di-submit. Satu baris = satu pallet.
-// Bin (wajib, awalnya kosong) & remark per baris diisi langsung di tabel Daftar Pallet.
+// Bin bisa diisi global di field Bin (Semua Baris) atau per baris di tabel Daftar Pallet
+// (isian baris menimpa global).
 let state = [];
 
-// true setelah Submit ditolak karena ada bin kosong: isian bin yang masih kosong ditandai merah
-// (tidak sejak awal, supaya baris yang baru di-Add tidak langsung tampil merah semua).
+// true setelah Submit ditolak karena ada bin efektif yang kosong: isian bin yang masih kosong
+// ditandai merah (tidak sejak awal, supaya baris yang baru di-Add tidak langsung tampil merah semua).
 let showBinErrors = false;
 
 // Data material master untuk item code yang sedang diketik (hasil fetch).
@@ -85,6 +86,13 @@ export function inbound(){
                     <label for="remark">Remark</label>
                     <input type="text" id="remark" maxlength="255">
                 </div>
+                <div class="field">
+                    <label for="global-bin">Bin (Semua Baris)</label>
+                    <div class="input-group">
+                        <input type="text" id="global-bin" list="bin-options" placeholder="opsional jika diisi per baris">
+                        ${binButtonsHtml('global-bin')}
+                    </div>${binDatalistHtml()}
+                </div>
             </div>
             <div class="form-actions">
                 <button type="button" id="btn-add" class="btn-soft" data-icon="plus">Add</button>
@@ -96,8 +104,7 @@ export function inbound(){
                 Daftar Pallet <span class="badge" id="preview-count">0</span>
                 <span class="card-summary" id="preview-total"></span>
             </h3>
-            <p class="table-info">Isi bin setiap pallet di tabel (ketik, Pilih Bin, atau scan QR rak). Semua bin wajib diisi sebelum Submit.</p>
-            ${binDatalistHtml()}
+            <p class="table-info">Isi Bin (Semua Baris) di atas jika semua pallet ditaruh di satu bin, atau isi bin per baris di tabel (ketik, Pilih Bin, atau scan QR rak).</p>
             <div class="table-wrap">
                 <table>
                     <thead>
@@ -125,6 +132,12 @@ export function inbound(){
     q('#qty-fisik').addEventListener('input', calculateQtySap);
     q('#conversion-factor').addEventListener('input', calculateQtySap);
     q('#pallet-count').addEventListener('input', renderAddTotal);
+
+    q('#global-bin').addEventListener('input', syncRowBinInputs);
+    q('#global-bin').addEventListener('change', () => {
+        q('#global-bin').value = globalBin();
+    });
+
     // Listener di tbody untuk semua tombol hapus dan isian bin/remark (event delegation),
     // karena baris-baris di dalamnya dibuat ulang setiap renderPreview().
     q('#preview-body').addEventListener('click', handleDeleteRow);
@@ -132,6 +145,15 @@ export function inbound(){
     q('#preview-body').addEventListener('change', handleRowChange);
 
     renderPreview();
+}
+
+function globalBin(){
+    return q('#global-bin')?.value.trim().toUpperCase() ?? '';
+}
+
+// Bin efektif satu baris: pakai isian baris jika diisi, kalau kosong ikut Bin (Semua Baris).
+function effectiveBin(row){
+    return (row.bin || globalBin()).trim().toUpperCase();
 }
 
 // Saran dipilih (input sudah berisi item code): isi field lain dari data saran itu.
@@ -265,7 +287,7 @@ async function handleAdd(){
         conversion_factor: conversionFactor,
         qty_sap:       q('#qty-sap').value,
         uom_sap:       currentMaterial.uom_sap,
-        bin:           '',   // diisi per pallet di tabel, wajib sebelum Submit
+        bin:           '',   // kosong = ikut Bin (Semua Baris) jika diisi, atau diisi per baris di tabel
         remark:        q('#remark').value.trim(),
     };
 
@@ -314,6 +336,8 @@ function renderPreview(){
         return;
     }
 
+    const binPlaceholder = globalBin() ? `ikut ${globalBin()}` : 'wajib diisi';
+
     // Bin & remark berupa isian: diketik langsung di baris (handleRowInput menyimpan ke state).
     // id input bin dipakai tombol Pilih Bin / scan di sampingnya (binButtonsHtml).
     q('#preview-body').innerHTML = state.map((row, index) => `
@@ -331,8 +355,8 @@ function renderPreview(){
             <td>
                 <div class="input-group cell-bin">
                     <input type="text" id="row-bin-${index}" data-field="bin" data-index="${index}" list="bin-options"
-                           class="${showBinErrors && !row.bin ? 'is-invalid' : ''}" value="${escapeHtml(row.bin)}"
-                           placeholder="wajib diisi" aria-label="Bin pallet ${escapeHtml(row.pallet_number)}">
+                           class="${showBinErrors && !effectiveBin(row) ? 'is-invalid' : ''}" value="${escapeHtml(row.bin)}"
+                           placeholder="${escapeHtml(binPlaceholder)}" aria-label="Bin pallet ${escapeHtml(row.pallet_number)}">
                     ${binButtonsHtml(`row-bin-${index}`)}
                 </div>
             </td>
@@ -345,6 +369,21 @@ function renderPreview(){
     `).join('');
 }
 
+// Perbarui placeholder & tanda invalid input bin tiap baris saat Bin (Semua Baris) berubah,
+// tanpa menggambar ulang tabel.
+function syncRowBinInputs(){
+    if (!q('#preview-body')) return;
+    const bin = globalBin();
+    const placeholder = bin ? `ikut ${bin}` : 'wajib diisi';
+
+    state.forEach((row, index) => {
+        const input = q(`#row-bin-${index}`);
+        if (!input) return;
+        input.placeholder = placeholder;
+        input.classList.toggle('is-invalid', showBinErrors && !effectiveBin(row));
+    });
+}
+
 // Ketik di isian bin / remark sebuah baris -> langsung disimpan ke state. Tabel TIDAK digambar
 // ulang di sini (kursor dan fokus operator akan hilang). Scan / Pilih Bin juga lewat sini,
 // karena setInputValue() mengirim event 'input'.
@@ -355,7 +394,7 @@ function handleRowInput(e){
 
     if (input.dataset.field === 'bin') {
         row.bin = input.value.trim().toUpperCase();
-        input.classList.toggle('is-invalid', showBinErrors && row.bin === '');
+        input.classList.toggle('is-invalid', showBinErrors && !effectiveBin(row));
     } else {
         row[input.dataset.field] = input.value.trim();
     }
@@ -383,15 +422,20 @@ async function handleSubmit(){
         return;
     }
 
-    // Bin wajib diisi per pallet. Server memeriksa aturan yang sama (Inbound.php).
-    const emptyBins = state.filter(row => row.bin === '').length;
+    // Bin wajib diisi per baris atau lewat Bin (Semua Baris). Server memeriksa aturan yang sama (Inbound.php).
+    const emptyBins = state.filter(row => effectiveBin(row) === '').length;
     if (emptyBins > 0) {
         showBinErrors = true;
-        renderPreview();
-        toast(`${emptyBins} pallet belum diisi bin-nya`, 'warning');
+        syncRowBinInputs();
+        toast(`${emptyBins} pallet belum diisi bin-nya (isi Bin di atas atau per baris)`, 'warning');
         q('#preview-body .is-invalid')?.focus();
         return;
     }
+
+    const payload = state.map(row => ({
+        ...row,
+        bin: effectiveBin(row),
+    }));
 
     const button = q('#btn-submit');
     button.disabled = true; // cegah submit dobel kalau tombol diklik dua kali
@@ -400,7 +444,7 @@ async function handleSubmit(){
         const res = await apiFetch('controller/Inbound.php', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(state),
+            body: JSON.stringify(payload),
         });
         const data = await res.json();
 
@@ -408,6 +452,7 @@ async function handleSubmit(){
             toast('Berhasil disimpan: ' + data.transaction_code, 'success');
             state = [];
             showBinErrors = false;
+            q('#global-bin').value = '';
             renderPreview();
         } else {
             toast('Gagal: ' + data.error, 'error');
