@@ -55,6 +55,7 @@ CREATE TABLE stock (
     exp_date      DATE          NOT NULL,
     pallet_number INT UNSIGNED  NOT NULL,
     supplier      VARCHAR(100)  NULL,         -- diisi saat Inbound, tidak berubah (Retur kembali ke pallet asal; pallet sisa Retur menyalin supplier pallet asal)
+    batch         VARCHAR(100)  NULL,
     bin          VARCHAR(20)   NOT NULL,
     qty_actual    DECIMAL(14,3) NOT NULL,
     conversion_factor DECIMAL(12,4) NOT NULL, -- faktor pallet ini (bisa beda dari default material master)
@@ -101,6 +102,7 @@ CREATE TABLE transactions (
     item_code     VARCHAR(20)   NOT NULL,
     exp_date      DATE          NOT NULL,
     pallet_number INT UNSIGNED  NOT NULL,
+    batch         VARCHAR(100)  NULL,
 
     qty_actual    DECIMAL(14,3) NOT NULL,
     qty_sap       DECIMAL(15,4) NOT NULL,
