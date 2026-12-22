@@ -179,7 +179,7 @@
         <table>
             <thead>
                 <tr>
-                    <th class="num">No</th><th>Item Code</th><th>Description</th><th>Exp Date</th><th class="num">Pallet</th>
+                    <th class="num">No</th><th>Item Code</th><th>Description</th><th>Exp Date</th><th class="num">Pallet</th><th>Batch</th>
                     <th class="num">Qty</th><th class="num">Qty SAP</th><th>Dari</th><th>Ke</th>
                     <?php if ($commonRemark === null): ?><th>Remark</th><?php endif; ?>
                 </tr>
@@ -192,6 +192,7 @@
                     <td><?= e($r['description']) ?></td>
                     <td class="nowrap"><?= e($r['exp_date']) ?></td>
                     <td class="num"><?= e($r['pallet_number']) ?></td>
+                    <td class="nowrap"><?= e($r['batch'] ?? '') ?></td>
                     <td class="num"><?= formatNumber($r['qty_actual']) ?> <?= e($r['uom_fisik']) ?></td>
                     <td class="num"><?= formatQtySap($r['qty_sap']) ?> <?= e($r['uom_sap']) ?></td>
                     <td class="nowrap"><?= e($fromOf($r)) ?></td>
@@ -403,3 +404,5 @@
     </script>
 </body>
 </html>
+
+

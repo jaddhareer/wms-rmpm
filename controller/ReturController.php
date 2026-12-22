@@ -204,6 +204,7 @@ try {
         $ledger->setItemCode($itemCode);
         $ledger->setExpDate($expDate);
         $ledger->setPalletNumber($palletNumber);
+        $ledger->setBatch($pallet['batch'] ?? null);
         $ledger->setQtyActual($qtyActual);
         $ledger->setQtySap($qtySap);
         $ledger->setSource($line['destination']);   // tujuan dokumen outbound (FERMENTASI / ... / OTHER, lama: PRODUKSI)
@@ -248,6 +249,7 @@ try {
             $sisa->setExpDate($expDate);
             $sisa->setPalletNumber($sisaPallet);
             $sisa->setSupplier($pallet['supplier']);
+            $sisa->setBatch($pallet['batch'] ?? null);
             $sisa->setBin($bin);
             $sisa->setQtyActual(1);
             $sisa->setConversionFactor($weight);
@@ -263,6 +265,7 @@ try {
             $ledger->setItemCode($itemCode);
             $ledger->setExpDate($expDate);
             $ledger->setPalletNumber($line['pallet_number']);   // pallet asal (dokumen outbound)
+            $ledger->setBatch($pallet['batch'] ?? null);
             $ledger->setDestinationPallet($sisaPallet);         // tempat barangnya sekarang
             $ledger->setQtyActual(1);
             $ledger->setQtySap($weight);

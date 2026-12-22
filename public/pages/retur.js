@@ -54,7 +54,7 @@ export function retur(params = {}){
                     <thead>
                         <tr>
                             <th class="check-cell"><input type="checkbox" id="check-all" aria-label="Centang semua pallet"></th>
-                            <th>Item Code</th><th>Description</th><th>Exp Date</th><th class="num">Pallet</th><th>Asal</th>
+                            <th>Item Code</th><th>Description</th><th>Exp Date</th><th class="num">Pallet</th><th>Batch</th><th>Asal</th>
                             <th class="num">Keluar</th><th class="num">Sudah Diretur</th><th class="num">Sisa</th>
                             <th>Posisi Pallet Sekarang</th><th>Status</th>
                         </tr>
@@ -199,7 +199,7 @@ function selectableLines(){
 
 function renderLines(){
     if (lines.length === 0) {
-        q('#lines-body').innerHTML = emptyRowHtml(11, 'Isi ID transaksi outbound lalu klik Muat.');
+        q('#lines-body').innerHTML = emptyRowHtml(12, 'Isi ID transaksi outbound lalu klik Muat.');
         syncCheckSummary();
         return;
     }
@@ -235,6 +235,7 @@ function renderLines(){
                 <td class="wrap">${escapeHtml(line.description)}</td>
                 <td>${escapeHtml(line.exp_date)}</td>
                 <td class="num">${escapeHtml(line.pallet_number)}</td>
+                <td>${escapeHtml(line.batch ?? '')}</td>
                 <td>${escapeHtml(line.destination)}</td>
                 <td class="num">${qtyCellHtml(line.qty_out, line.uom_fisik, line.sap_out, line.uom_sap)}</td>
                 <td class="num">${qtyCellHtml(line.qty_returned, line.uom_fisik, line.sap_returned, line.uom_sap)}</td>
@@ -316,6 +317,7 @@ function handleAddChecked(){
             description:       line.description,
             exp_date:          line.exp_date,
             pallet_number:     Number(line.pallet_number),
+            batch:             line.batch ?? '',
             uom_fisik:         line.uom_fisik,
             uom_sap:           line.uom_sap,
             conversion_factor: parseFloat(line.conversion_factor),
@@ -418,7 +420,7 @@ function renderCart(){
                 <div class="retur-row-title">
                     <strong>${escapeHtml(row.item_code)} — ${escapeHtml(row.description)}</strong>
                     <span class="retur-row-meta">
-                        Exp: ${escapeHtml(row.exp_date)} · Pallet ${escapeHtml(row.pallet_number)} ·
+                        Exp: ${escapeHtml(row.exp_date)} · Pallet ${escapeHtml(row.pallet_number)}${row.batch ? ` · Batch ${escapeHtml(row.batch)}` : ''} ·
                         Sisa: ${formatNumber(row.remaining)} ${escapeHtml(row.uom_fisik)} (${formatQtySap(row.remaining_sap)} ${escapeHtml(row.uom_sap)})
                     </span>
                 </div>
@@ -576,6 +578,7 @@ async function handleSubmit(){
         const row = cart[invalidIndex];
         renderCart();
         toast(`Baris ${invalidIndex + 1} (pallet ${row.pallet_number}): ${rowProblem(row)}`, 'warning');
+        const focusEl = q(`#retur-list`) || q(`#cart-list .is-invalid`);
         (q(`#cart-list .retur-row[data-index="${invalidIndex}"] .is-invalid`) || q(`#retur-qty-${invalidIndex}`))?.focus();
         return;
     }

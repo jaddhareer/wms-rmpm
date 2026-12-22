@@ -229,6 +229,7 @@ function movePallet(PDO $conn, string $transactionCode, int $userId, array $m): 
             $split->setExpDate($expDate);
             $split->setPalletNumber($destinationPallet);
             $split->setSupplier($stock['supplier']);
+            $split->setBatch($stock['batch'] ?? null);
             $split->setBin($targetBin);
             $split->setQtyActual($qty);
             $split->setConversionFactor($stock['conversion_factor']);
@@ -249,6 +250,7 @@ function movePallet(PDO $conn, string $transactionCode, int $userId, array $m): 
     $mutasi->setItemCode($itemCode);
     $mutasi->setExpDate($expDate);
     $mutasi->setPalletNumber($palletNumber);
+    $mutasi->setBatch($stock['batch'] ?? null);
     $mutasi->setQtyActual($qty);
     $mutasi->setQtySap($qtySap);
     $mutasi->setSource('Warehouse RMPM');

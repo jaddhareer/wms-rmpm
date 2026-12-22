@@ -176,7 +176,7 @@ function canAccess(string $role, string $page): bool {
 // daftarnya juga dikirim ke browser saat login (canDo() di auth.js, hanya untuk tampilan).
 //   edit-exp = ganti exp date pallet di popup detail Stock Overview (StockRemark.php)
 const ROLE_ACTIONS = [
-    'admin' => ['edit-exp'],
+    'admin' => ['edit-exp', 'edit-batch'],
 ];
 
 function canDo(string $role, string $action): bool {
@@ -353,3 +353,5 @@ function endSession(): void {
         'samesite' => 'Lax',
     ]);
 }
+
+

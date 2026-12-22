@@ -12,6 +12,7 @@ class Transactions {
     private $itemCode;
     private $expDate;
     private $palletNumber;
+    private $batch;
     private $qtyActual;
     private $qtySap;
     private $source;
@@ -29,6 +30,7 @@ class Transactions {
     public function setItemCode($v)                {$this->itemCode = $v;}
     public function setExpDate($v)                 {$this->expDate = $v;}
     public function setPalletNumber($v)            {$this->palletNumber = $v;}
+    public function setBatch($v)                   {$this->batch = $v;}
     public function setQtyActual($v)               {$this->qtyActual = $v;}
     public function setQtySap($v)                  {$this->qtySap = $v;}
     public function setSource($v)                  {$this->source = $v;}
@@ -43,11 +45,11 @@ class Transactions {
         // transaction_code jadi PRIMARY KEY (diisi manual dari generateTransactionCode()),
         // created_at punya DEFAULT CURRENT_TIMESTAMP -- sama seperti Stock, tidak disebut di sini.
         $query = 'INSERT INTO ' . $this->table . '
-            (transaction_code, transaction_type, reference_code, item_code, exp_date, pallet_number,
+            (transaction_code, transaction_type, reference_code, item_code, exp_date, pallet_number, batch,
              qty_actual, qty_sap, source, source_bin, destination, destination_bin, destination_pallet,
              user_id, remark)
             VALUES
-            (:transaction_code, :transaction_type, :reference_code, :item_code, :exp_date, :pallet_number,
+            (:transaction_code, :transaction_type, :reference_code, :item_code, :exp_date, :pallet_number, :batch,
              :qty_actual, :qty_sap, :source, :source_bin, :destination, :destination_bin, :destination_pallet,
              :user_id, :remark)';
 
@@ -60,6 +62,7 @@ class Transactions {
             ':item_code'        => $this->itemCode,
             ':exp_date'         => $this->expDate,
             ':pallet_number'    => $this->palletNumber,
+            ':batch'            => $this->batch,
             ':qty_actual'       => $this->qtyActual,
             ':qty_sap'          => $this->qtySap,
             ':source'           => $this->source,
@@ -84,7 +87,7 @@ class Transactions {
     // Kolom yang ditampilkan di tabel. Satu baris = satu pallet dalam satu transaksi.
     private const COLUMNS = '
         t.id, t.transaction_code, t.transaction_type, t.reference_code,
-        t.item_code, m.description, t.exp_date, t.pallet_number,
+        t.item_code, m.description, t.exp_date, t.pallet_number, t.batch,
         t.source, t.source_bin, t.destination, t.destination_bin, t.destination_pallet,
         t.qty_actual, m.uom_fisik, t.qty_sap, m.uom_sap,
         COALESCE(u.full_name, u.username) AS user_name,
@@ -163,6 +166,7 @@ class Transactions {
                        COALESCE(MAX(r.sap_returned), 0) AS sap_returned,
                        MAX(s.qty_actual) AS stock_qty,
                        MAX(s.bin)        AS stock_bin,
+                       COALESCE(MAX(s.batch), MAX(t.batch)) AS batch,
                        MAX(s.conversion_factor) AS conversion_factor,
                        MIN(t.created_at) AS created_at
                 FROM {$this->table} t
@@ -279,3 +283,4 @@ class Transactions {
         return $date . ($endOfRange ? ' 23:59:59' : ' 00:00:00');
     }
 }
+

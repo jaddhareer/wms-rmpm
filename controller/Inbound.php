@@ -29,6 +29,7 @@ try {
         $itemCode  = sanitize($item['item_code'] ?? '');
         $expDate   = sanitize($item['exp_date'] ?? '');
         $source    = sanitize($item['source'] ?? '');
+        $batch     = sanitize($item['batch'] ?? '');
         $bin       = strtoupper(sanitize($item['bin'] ?? ''));
         $remark    = sanitize($item['remark'] ?? '');
         $qtyActual = (float) ($item['qty_actual'] ?? 0);
@@ -41,6 +42,9 @@ try {
         // memeriksa aturan yang sama saat Add.
         if ($source === '') {
             throw new Exception("Baris $row: supplier wajib diisi");
+        }
+        if ($batch === '') {
+            throw new Exception("Baris $row: batch/lot wajib diisi");
         }
         if ($qtyActual <= 0) {
             throw new Exception("Baris $row: quantity harus lebih dari 0");
@@ -74,6 +78,7 @@ try {
         $stock->setExpDate($expDate);
         $stock->setPalletNumber($palletNumber);
         $stock->setSupplier($source);
+        $stock->setBatch($batch);
         $stock->setBin($bin);
         $stock->setQtyActual($qtyActual);
         $stock->setConversionFactor($conversionFactor);
@@ -87,6 +92,7 @@ try {
         $transaction->setItemCode($itemCode);
         $transaction->setExpDate($expDate);
         $transaction->setPalletNumber($palletNumber);
+        $transaction->setBatch($batch);
         $transaction->setQtyActual($qtyActual);
         $transaction->setQtySap($qtySap);
         $transaction->setSource($source);
@@ -106,3 +112,4 @@ try {
     }
     jsonResponse(['success' => false, 'error' => $e->getMessage()], 400);
 }
+

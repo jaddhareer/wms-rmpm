@@ -102,7 +102,7 @@ export function transactions(){
                 <table>
                     <thead>
                         <tr>
-                            <th>ID Transaksi</th><th>Jenis</th><th>Item Code</th><th>Description</th><th>Exp Date</th><th class="num">Pallet</th>
+                            <th>ID Transaksi</th><th>Jenis</th><th>Item Code</th><th>Description</th><th>Exp Date</th><th class="num">Pallet</th><th>Batch</th><th>Batch</th>
                             <th>From</th><th>To</th><th class="num">Qty</th><th>UoM</th><th class="num">Qty SAP</th><th>UoM SAP</th>
                             <th>User</th><th>Remark</th><th>Date Time</th>
                         </tr>
@@ -268,6 +268,7 @@ function renderRows(rows){
             <td class="wrap">${escapeHtml(row.description)}</td>
             <td>${escapeHtml(row.exp_date)}</td>
             <td class="num">${escapeHtml(row.pallet_number)}</td>
+            <td>${escapeHtml(row.batch ?? '')}</td>
             <td>${escapeHtml(fromOf(row))}</td>
             <td>${escapeHtml(toOf(row))}</td>
             <td class="num">${formatNumber(row.qty_actual)}</td>
@@ -318,7 +319,7 @@ async function showDetail(code){
                 <table>
                     <thead>
                         <tr>
-                            <th>Item Code</th><th>Description</th><th>Exp Date</th><th class="num">Pallet</th>
+                            <th>Item Code</th><th>Description</th><th>Exp Date</th><th class="num">Pallet</th><th>Batch</th>
                             <th>From</th><th>To</th><th class="num">Qty</th><th>UoM</th><th class="num">Qty SAP</th><th>UoM SAP</th><th>Remark</th>
                         </tr>
                     </thead>
@@ -329,6 +330,7 @@ async function showDetail(code){
                                 <td class="wrap">${escapeHtml(row.description)}</td>
                                 <td>${escapeHtml(row.exp_date)}</td>
                                 <td class="num">${escapeHtml(row.pallet_number)}</td>
+                                <td>${escapeHtml(row.batch ?? '')}</td>
                                 <td>${escapeHtml(fromOf(row))}</td>
                                 <td>${escapeHtml(toOf(row))}</td>
                                 <td class="num">${formatNumber(row.qty_actual)}</td>
@@ -383,3 +385,4 @@ async function handleExport(){
         button.textContent = 'Export Excel';
     }
 }
+

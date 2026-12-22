@@ -47,7 +47,7 @@ try {
         // Kolom asal/tujuan ditulis apa adanya seperti di ledger (bukan digabung jadi From/To
         // seperti di layar), walau kosong: isinya berbeda per jenis transaksi, lihat schema.sql.
         $xlsx->setHeaders([
-            'ID Transaksi', 'Jenis', 'Reference Code', 'Item Code', 'Description', 'Exp Date', 'Pallet',
+            'ID Transaksi', 'Jenis', 'Reference Code', 'Item Code', 'Description', 'Exp Date', 'Pallet', 'Batch',
             'Source', 'Source Bin', 'Destination', 'Destination Bin', 'Pallet Tujuan',
             'Qty', 'UoM', 'Qty SAP', 'UoM SAP', 'User', 'Remark', 'Date Time',
         ]);
@@ -62,6 +62,7 @@ try {
                 $r['description'],
                 $r['exp_date'],
                 (int) $r['pallet_number'],
+                $r['batch'],
                 $r['source'],
                 $r['source_bin'],
                 $r['destination'],
@@ -102,3 +103,4 @@ try {
 } catch (Exception $e) {
     jsonResponse(['success' => false, 'error' => $e->getMessage()], 500);
 }
+

@@ -82,6 +82,10 @@ export function inbound(){
                     </div>
                 </div>
                 <hr>
+                <div class="field">
+                    <label for="batch">Batch / Lot</label>
+                    <input type="text" id="batch" maxlength="100" placeholder="wajib diisi">
+                </div>
                 <div class="field wide">
                     <label for="remark">Remark</label>
                     <input type="text" id="remark" maxlength="255">
@@ -109,7 +113,7 @@ export function inbound(){
                 <table>
                     <thead>
                         <tr>
-                            <th>Item Code</th><th>Description</th><th>Supplier</th><th>Exp Date</th><th class="num">Pallet</th>
+                            <th>Item Code</th><th>Description</th><th>Supplier</th><th>Batch</th><th>Exp Date</th><th class="num">Pallet</th>
                             <th class="num">Qty</th><th>UoM</th><th class="num">Faktor</th><th class="num">Qty SAP</th><th>UoM SAP</th>
                             <th>Bin</th><th>Remark</th><th></th>
                         </tr>
@@ -243,6 +247,11 @@ async function handleAdd(){
         q('#source').focus();
         return;
     }
+    if (!q('#batch').value.trim()) {
+        toast('Batch / Lot wajib diisi', 'warning');
+        q('#batch').focus();
+        return;
+    }
     if (!currentMaterial || currentMaterial.item_code !== itemCode) {
         toast('Item Code belum valid', 'warning');
         return;
@@ -282,6 +291,7 @@ async function handleAdd(){
         pallet_base:   Number(data.pallet_number),
         pallet_number: 0,
         source:        q('#source').value.trim(),
+        batch:         q('#batch').value.trim(),
         qty_actual:    qtyFisik,
         uom_fisik:     currentMaterial.uom_fisik,
         conversion_factor: conversionFactor,
@@ -332,7 +342,7 @@ function renderPreview(){
         + ` · GR Qty: ${sumByUnit(state, 'qty_sap', 'uom_sap', formatQtySap)}`;
 
     if (state.length === 0) {
-        q('#preview-body').innerHTML = emptyRowHtml(13, 'Belum ada pallet. Isi form di atas lalu klik Add.');
+        q('#preview-body').innerHTML = emptyRowHtml(14, 'Belum ada pallet. Isi form di atas lalu klik Add.');
         return;
     }
 
@@ -345,6 +355,7 @@ function renderPreview(){
             <td>${escapeHtml(row.item_code)}</td>
             <td class="wrap">${escapeHtml(row.description)}</td>
             <td>${escapeHtml(row.source)}</td>
+            <td><input type="text" class="cell-text" data-field="batch" data-index="${index}" maxlength="100" value="${escapeHtml(row.batch)}" aria-label="Batch pallet ${escapeHtml(row.pallet_number)}"></td>
             <td>${escapeHtml(row.exp_date)}</td>
             <td class="num">${escapeHtml(row.pallet_number)}</td>
             <td class="num">${escapeHtml(row.qty_actual)}</td>
@@ -419,6 +430,12 @@ function handleDeleteRow(e){
 async function handleSubmit(){
     if (state.length === 0) {
         toast('Belum ada pallet yang di-Add', 'warning');
+        return;
+    }
+
+    const emptyBatches = state.filter(row => !row.batch.trim()).length;
+    if (emptyBatches > 0) {
+        toast(`${emptyBatches} pallet belum diisi batch/lot-nya`, 'warning');
         return;
     }
 

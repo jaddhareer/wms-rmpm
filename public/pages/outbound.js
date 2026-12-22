@@ -75,7 +75,7 @@ export function outbound(params = {}){
                 <table>
                     <thead>
                         <tr>
-                            <th>Item Code</th><th>Description</th><th>Exp Date</th><th class="num">Pallet</th><th>Bin</th><th>Tujuan</th>
+                            <th>Item Code</th><th>Description</th><th>Exp Date</th><th class="num">Pallet</th><th>Batch</th><th>Bin</th><th>Tujuan</th>
                             <th class="num">Stok Pallet</th><th class="num">Qty</th><th>UoM</th><th class="num">Qty SAP</th><th>UoM SAP</th><th>Remark</th><th></th>
                         </tr>
                     </thead>
@@ -251,6 +251,7 @@ function addPallets(pallets){
             description:   pallet.description,
             exp_date:      pallet.exp_date,
             pallet_number: Number(pallet.pallet_number),
+            batch:         pallet.batch ?? '',
             bin:           pallet.bin,
             destination:   destination,
             // Isi pallet saat dipilih: batas qty dan dasar hitung qty SAP di tabel.
@@ -313,7 +314,7 @@ function renderPreview(){
     renderTotal();
 
     if (state.length === 0) {
-        q('#preview-body').innerHTML = emptyRowHtml(13, 'Belum ada pallet. Scan item code, centang pallet, lalu klik Add.');
+        q('#preview-body').innerHTML = emptyRowHtml(14, 'Belum ada pallet. Scan item code, centang pallet, lalu klik Add.');
         return;
     }
 
@@ -323,6 +324,7 @@ function renderPreview(){
             <td class="wrap">${escapeHtml(row.description)}</td>
             <td>${escapeHtml(row.exp_date)}</td>
             <td class="num">${escapeHtml(row.pallet_number)}</td>
+            <td>${escapeHtml(row.batch ?? '')}</td>
             <td>${escapeHtml(row.bin)}</td>
             <td>${escapeHtml(row.destination)}</td>
             <td class="num">${formatNumber(row.available)}</td>
@@ -402,3 +404,5 @@ async function handleSubmit(){
         button.disabled = false;
     }
 }
+
+

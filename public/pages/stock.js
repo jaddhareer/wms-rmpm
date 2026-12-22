@@ -74,8 +74,8 @@ export function stock(){
                 <table>
                     <thead>
                         <tr>
-                            <th>Item Code</th><th>Description</th><th>Exp Date</th><th class="num">Pallet</th>
-                            <th class="num">Qty</th><th>UoM</th><th class="num">Qty SAP</th><th>UoM SAP</th><th>Remark</th>
+                            <th>Item Code</th><th>Description</th><th class="num">Pallet</th>
+                            <th class="num">Qty</th><th>UoM</th><th class="num">Qty SAP</th><th>UoM SAP</th><th>Batch</th>
                         </tr>
                     </thead>
                     <tbody id="stock-body"></tbody>
@@ -119,7 +119,7 @@ export function stock(){
         const button = e.target.closest('.lot-link');
         if (!button) return;
 
-        showLotDetail(button.dataset.item, button.dataset.exp);
+        showMaterialDetail(button.dataset.item);
     });
 
     renderFilterCount();
@@ -190,18 +190,17 @@ function renderRows(rows){
         <tr>
             <td>
                 <button type="button" class="lot-link link-btn"
-                        data-item="${escapeHtml(row.item_code)}" data-exp="${escapeHtml(row.exp_date)}">
+                        data-item="${escapeHtml(row.item_code)}">
                     ${escapeHtml(row.item_code)}
                 </button>
             </td>
             <td class="wrap">${escapeHtml(row.description)}</td>
-            <td>${escapeHtml(row.exp_date)}</td>
             <td class="num">${escapeHtml(row.pallet_count)}</td>
             <td class="num">${formatNumber(row.qty_actual)}</td>
             <td>${escapeHtml(row.uom_fisik)}</td>
             <td class="num">${formatQtySap(row.qty_sap)}</td>
             <td>${escapeHtml(row.uom_sap)}</td>
-            <td class="wrap">${escapeHtml(row.remarks)}</td>
+            <td class="wrap">${escapeHtml(row.batches ?? '')}</td>
         </tr>
     `).join('');
 }
@@ -215,17 +214,16 @@ function renderInfo(p){
     const first = (p.page - 1) * p.per_page + 1;
     const last = Math.min(p.page * p.per_page, p.total);
 
-    q('#stock-info').textContent = `Menampilkan ${first}–${last} dari ${p.total} lot (item + exp date)`;
+    q('#stock-info').textContent = `Menampilkan ${first}–${last} dari ${p.total} material`;
 }
 
 // closeIfEmpty: lot sudah tidak ada (mis. exp satu-satunya pallet baru saja diedit, atau
 // lot baru di luar filter) -> popup ditutup diam-diam, bukan pesan error.
-async function showLotDetail(itemCode, expDate, { closeIfEmpty = false } = {}){
+async function showMaterialDetail(itemCode, { closeIfEmpty = false } = {}){
     try {
         // Filter aktif ikut dikirim, supaya isi popup cocok dengan baris yang diklik.
         const params = new URLSearchParams(buildQuery(false));
         params.set('detail_item', itemCode);
-        params.set('detail_exp', expDate);
 
         const res = await apiFetch(`${API}?${params}`);
         const result = await res.json();
@@ -251,7 +249,7 @@ async function showLotDetail(itemCode, expDate, { closeIfEmpty = false } = {}){
 
         // Remark selalu ada: siapa pun yang membuka menu ini boleh memberi remark (StockRemark.php).
         // Role dengan aksi 'edit-exp' (admin) melihat tombol "Edit": remark + exp date.
-        const editLabel = canDo('edit-exp') ? 'Edit' : 'Remark';
+        const editLabel = (canDo('edit-exp') || canDo('edit-batch')) ? 'Edit' : 'Remark';
         const actionsHtml = (index) => `
             <td><div class="row-actions">
                 ${actions.map(([page, label, icon]) => `
@@ -263,7 +261,6 @@ async function showLotDetail(itemCode, expDate, { closeIfEmpty = false } = {}){
         const box = openPopup(`
             <h3>${escapeHtml(head.item_code)} — ${escapeHtml(head.description)}</h3>
             <dl class="meta-list">
-                <dt>Exp Date</dt> <dd>${escapeHtml(head.exp_date)}</dd>
                 <dt>Jumlah</dt>   <dd>${rows.length} pallet</dd>
                 <dt>Total</dt>    <dd>${formatNumber(totalQty)} ${escapeHtml(head.uom_fisik)}
                                       (${formatQtySap(totalSap)} ${escapeHtml(head.uom_sap)})</dd>
@@ -272,15 +269,17 @@ async function showLotDetail(itemCode, expDate, { closeIfEmpty = false } = {}){
                 <table>
                     <thead>
                         <tr>
-                            <th class="num">Pallet</th><th>Supplier</th><th>Bin</th><th class="num">Qty</th><th>UoM</th><th class="num">Faktor</th>
+                            <th>Exp Date</th><th class="num">Pallet</th><th>Supplier</th><th>Batch</th><th>Bin</th><th class="num">Qty</th><th>UoM</th><th class="num">Faktor</th>
                             <th class="num">Qty SAP</th><th>UoM SAP</th><th>Remark</th><th>Last Update</th><th></th>
                         </tr>
                     </thead>
                     <tbody>
                         ${rows.map((r, index) => `
                             <tr>
+                                <td>${escapeHtml(r.exp_date)}</td>
                                 <td class="num">${escapeHtml(r.pallet_number)}</td>
                                 <td class="wrap">${escapeHtml(r.supplier)}</td>
+                                <td>${escapeHtml(r.batch ?? '')}</td>
                                 <td>${escapeHtml(r.bin)}</td>
                                 <td class="num">${formatNumber(r.qty_actual)}</td>
                                 <td>${escapeHtml(r.uom_fisik)}</td>
@@ -336,11 +335,11 @@ async function showLotDetail(itemCode, expDate, { closeIfEmpty = false } = {}){
 // dengan data terbaru (lot exp baru kalau exp diedit).
 function showEditForm(pallet){
     const editExp = canDo('edit-exp');
-    const backToLot = (expDate = pallet.exp_date) =>
-        showLotDetail(pallet.item_code, expDate, { closeIfEmpty: true });
+    const editBatch = canDo('edit-batch');
+    const backToMaterial = () => showMaterialDetail(pallet.item_code, { closeIfEmpty: true });
 
     const box = openPopup(`
-        <h3>${editExp ? 'Edit' : 'Remark'} Pallet ${escapeHtml(pallet.pallet_number)}</h3>
+        <h3>${(editExp || editBatch) ? 'Edit' : 'Remark'} Pallet ${escapeHtml(pallet.pallet_number)}</h3>
         <p class="hint">${escapeHtml(pallet.item_code)} — ${escapeHtml(pallet.description)},
             exp ${escapeHtml(pallet.exp_date)}, bin ${escapeHtml(pallet.bin)}</p>
         <form class="form-stack">
@@ -349,6 +348,12 @@ function showEditForm(pallet){
                     <input type="date" name="exp_date" value="${escapeHtml(pallet.exp_date)}" required>
                     <small class="hint">Kalau diganti, isi pallet pindah ke nomor pallet baru untuk exp itu
                         (label pallet perlu diganti). Tercatat sebagai MUTASI "Edit exp date".</small>
+                </label>` : ''}
+            ${editBatch ? `
+                <label class="field"><span class="field-label">Batch / Lot</span>
+                    <input name="batch" maxlength="100" autocomplete="off" value="${escapeHtml(pallet.batch ?? '')}"
+                           placeholder="mis. LOT-2612-A">
+                    <small class="hint">Tercatat di Histori Transaksi sebagai MUTASI.</small>
                 </label>` : ''}
             <label class="field"><span class="field-label">Remark</span>
                 <input name="remark" maxlength="240" autocomplete="off" value="${escapeHtml(pallet.remark)}"
@@ -367,7 +372,7 @@ function showEditForm(pallet){
     const errorBox = form.querySelector('.form-error');
     const button = form.querySelector('button[type="submit"]');
 
-    box.querySelector('.btn-cancel').addEventListener('click', () => backToLot());
+    box.querySelector('.btn-cancel').addEventListener('click', () => backToMaterial());
     form.elements.remark.focus();
 
     form.addEventListener('submit', async (e) => {
@@ -377,13 +382,16 @@ function showEditForm(pallet){
         const remark = form.elements.remark.value.trim();
         const newExp = editExp ? form.elements.exp_date.value : pallet.exp_date;
         const expChanged = newExp !== pallet.exp_date;
+        const oldBatch = String(pallet.batch ?? '').trim();
+        const newBatch = editBatch ? form.elements.batch.value.trim() : oldBatch;
+        const batchChanged = editBatch && newBatch !== oldBatch;
 
         if (!newExp) {
             errorBox.textContent = 'Exp date wajib diisi';
             return;
         }
-        if (!expChanged && remark === String(pallet.remark ?? '').trim()) {
-            errorBox.textContent = editExp ? 'Tidak ada yang berubah' : 'Remark tidak berubah';
+        if (!expChanged && !batchChanged && remark === String(pallet.remark ?? '').trim()) {
+            errorBox.textContent = (editExp || editBatch) ? 'Tidak ada yang berubah' : 'Remark tidak berubah';
             return;
         }
 
@@ -403,23 +411,26 @@ function showEditForm(pallet){
         button.disabled = true; // cegah submit dobel
 
         try {
+            const payload = {
+                item_code:     pallet.item_code,
+                exp_date:      pallet.exp_date,
+                pallet_number: pallet.pallet_number,
+                remark:        remark,
+                new_exp_date:  expChanged ? newExp : '',
+            };
+            if (batchChanged) payload.batch = newBatch;
+
             const res = await apiFetch('controller/StockRemark.php', {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                    item_code:     pallet.item_code,
-                    exp_date:      pallet.exp_date,
-                    pallet_number: pallet.pallet_number,
-                    remark:        remark,
-                    new_exp_date:  expChanged ? newExp : '',
-                }),
+                body: JSON.stringify(payload),
             });
             const result = await res.json().catch(() => ({}));
             if (!result.success) throw new Error(result.error || `HTTP ${res.status}`);
 
             toast(result.message, 'success');
-            loadData();  // kolom Remark / lot di tabel ringkasan ikut berubah
-            backToLot(result.exp_date ?? newExp);
+            loadData();  // kolom Remark / qty di tabel ringkasan ikut berubah
+            backToMaterial();
         } catch (err) {
             errorBox.textContent = err.message; // textContent: aman tanpa escapeHtml
             button.disabled = false;
@@ -442,3 +453,4 @@ async function handleExport(){
         button.textContent = 'Export Excel';
     }
 }
+

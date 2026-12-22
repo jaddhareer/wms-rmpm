@@ -33,7 +33,7 @@ try {
 
         $xlsx = new XlsxWriter('Stock');
         $xlsx->setHeaders([
-            'Item Code', 'Description', 'Exp Date', 'Pallet', 'Supplier', 'Bin',
+            'Item Code', 'Description', 'Exp Date', 'Pallet', 'Supplier', 'Batch', 'Bin',
             'Qty', 'UoM', 'Conversion Factor', 'Qty SAP', 'UoM SAP', 'Remark', 'Last Update',
         ]);
         $xlsx->setFourDecimalColumns(['Qty SAP']); // tampil 4 desimal, sama dengan di layar
@@ -47,6 +47,7 @@ try {
                 $r['exp_date'],
                 (int) $r['pallet_number'],
                 $r['supplier'],
+                $r['batch'],
                 $r['bin'],
                 (float) $r['qty_actual'],
                 $r['uom_fisik'],
@@ -64,7 +65,7 @@ try {
     // --- Mode detail ---
     $detailItem = sanitize($_GET['detail_item'] ?? '');
     $detailExp  = sanitize($_GET['detail_exp'] ?? '');
-    if ($detailItem !== '' && $detailExp !== '') {
+    if ($detailItem !== '') {
         jsonResponse([
             'success' => true,
             'data'    => $stock->findLotPallets($filters, $detailItem, $detailExp),
@@ -90,3 +91,5 @@ try {
 } catch (Exception $e) {
     jsonResponse(['success' => false, 'error' => $e->getMessage()], 500);
 }
+
+

@@ -88,7 +88,7 @@ export function bintobin(params = {}){
                 <table>
                     <thead>
                         <tr>
-                            <th>Item Code</th><th>Description</th><th>Exp Date</th><th class="num">Pallet</th><th>Source Bin</th>
+                            <th>Item Code</th><th>Description</th><th>Exp Date</th><th class="num">Pallet</th><th>Batch</th><th>Source Bin</th>
                             <th class="num">Isi Pallet</th><th class="num">Qty</th><th>UoM</th><th>Target Bin</th><th>Pallet Tujuan</th><th>Remark</th><th></th>
                         </tr>
                     </thead>
@@ -372,7 +372,7 @@ function renderList(){
     renderTotal();
 
     if (list.length === 0) {
-        q('#list-body').innerHTML = emptyRowHtml(12, 'Belum ada pallet. Scan Source Bin / Item Code, centang pallet, lalu klik Add.');
+        q('#list-body').innerHTML = emptyRowHtml(13, 'Belum ada pallet. Scan Source Bin / Item Code, centang pallet, lalu klik Add.');
         return;
     }
 
@@ -385,6 +385,7 @@ function renderList(){
             <td class="wrap">${escapeHtml(row.description)}</td>
             <td>${escapeHtml(row.exp_date)}</td>
             <td class="num">${escapeHtml(row.pallet_number)}</td>
+            <td>${escapeHtml(row.batch ?? '')}</td>
             <td>${escapeHtml(row.bin)}</td>
             <td class="num">${formatNumber(row.available)}</td>
             <td class="num">

@@ -32,7 +32,7 @@ export function openPalletChecklist({ title, hint = '', pallets, showItem = fals
                     <tr>
                         <th class="check-cell"><input type="checkbox" id="check-all" aria-label="Centang semua pallet"></th>
                         ${showItem ? '<th>Item Code</th><th>Description</th>' : ''}
-                        <th>Exp Date</th><th class="num">Pallet</th><th>Supplier</th><th>Bin</th><th class="num">Qty</th><th>UoM</th>
+                        <th>Exp Date</th><th class="num">Pallet</th><th>Supplier</th><th>Batch</th><th>Bin</th><th class="num">Qty</th><th>UoM</th>
                         <th class="num">Qty SAP</th><th>UoM SAP</th><th>Remark</th>
                     </tr>
                 </thead>
@@ -47,6 +47,7 @@ export function openPalletChecklist({ title, hint = '', pallets, showItem = fals
                             <td>${escapeHtml(pallet.exp_date)}</td>
                             <td class="num">${escapeHtml(pallet.pallet_number)}</td>
                             <td class="wrap">${escapeHtml(pallet.supplier)}</td>
+                            <td>${escapeHtml(pallet.batch ?? '')}</td>
                             <td>${escapeHtml(pallet.bin)}</td>
                             <td class="num">${formatNumber(pallet.qty_actual)}</td>
                             <td>${escapeHtml(pallet.uom_fisik)}</td>
@@ -122,3 +123,5 @@ export function openPalletChecklist({ title, hint = '', pallets, showItem = fals
     update();
     (checked.size > 0 ? addButton : box.querySelector('.check-row input'))?.focus();
 }
+
+

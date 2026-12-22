@@ -43,6 +43,8 @@ $expDate      = sanitize($data['exp_date'] ?? '');
 $palletNumber = (int) ($data['pallet_number'] ?? 0);
 $remark       = sanitize($data['remark'] ?? '');
 $newExpDate   = sanitize($data['new_exp_date'] ?? '');
+$hasBatchKey  = array_key_exists('batch', $data);
+$batchInput   = $hasBatchKey ? sanitize($data['batch']) : null;
 
 if ($itemCode === '' || $expDate === '' || $palletNumber <= 0) {
     jsonResponse(['success' => false, 'error' => 'Identitas pallet tidak lengkap'], 400);
@@ -66,19 +68,30 @@ if ($editExp) {
     }
 }
 
+if ($hasBatchKey) {
+    $user = currentUser();
+    if ($user === null || !canDo($user['role'], 'edit-batch')) {
+        jsonResponse(['success' => false, 'error' => 'Anda tidak punya akses untuk mengubah batch/lot'], 403);
+    }
+    if (mb_strlen((string) $batchInput) > 100) {
+        jsonResponse(['success' => false, 'error' => 'Batch/lot maksimal 100 karakter'], 400);
+    }
+}
+
 $db = new Database();
 $conn = $db->getConnection();
 
 // Satu baris ledger MUTASI untuk pallet ini. $sourceBin / $destinationBin null = sisi itu kosong
 // (dipakai baris keluar / masuk edit exp date).
 function saveMutasi(PDO $conn, string $code, int $userId, array $pallet, string $expDate, int $palletNumber,
-                    ?string $sourceBin, ?string $destinationBin, string $remark): void {
+                    ?string $sourceBin, ?string $destinationBin, string $remark, ?string $batch = null): void {
     $ledger = new Transactions($conn);
     $ledger->setTransactionCode($code);
     $ledger->setTransactionType('MUTASI');
     $ledger->setItemCode($pallet['item_code']);
     $ledger->setExpDate($expDate);
     $ledger->setPalletNumber($palletNumber);
+    $ledger->setBatch($batch ?? ($pallet['batch'] ?? null));
     $ledger->setQtyActual($pallet['qty_actual']);
     $ledger->setQtySap($pallet['qty_sap']);
     $ledger->setSource('Warehouse RMPM');
@@ -104,9 +117,12 @@ try {
         throw new Exception("Pallet $palletNumber ($itemCode, exp $expDate) tidak ada stoknya");
     }
 
+    $oldBatch = trim((string) ($pallet['batch'] ?? ''));
+    $newBatch = $hasBatchKey ? (string) $batchInput : $oldBatch;
+    $batchChanged = $hasBatchKey && $newBatch !== $oldBatch;
     $remarkChanged = $remark !== trim((string) $pallet['remark']);
-    if (!$editExp && !$remarkChanged) {
-        throw new Exception('Remark tidak berubah');
+    if (!$editExp && !$remarkChanged && !$batchChanged) {
+        throw new Exception('Tidak ada data yang berubah');
     }
 
     $transactionCode = generateTxnId($conn, 'MUTASI');
@@ -114,10 +130,22 @@ try {
     $stockRemark = $remark !== '' ? "Remark stok: $remark" : 'Remark stok dihapus';
 
     if (!$editExp) {
-        $stock->setRemark($remark);
-        $stock->updateRemark();
-
-        saveMutasi($conn, $transactionCode, $userId, $pallet, $expDate, $palletNumber, $bin, $bin, $stockRemark);
+        $parts = [];
+        if ($remarkChanged) {
+            $stock->setRemark($remark);
+            $stock->updateRemark();
+            saveMutasi($conn, $transactionCode, $userId, $pallet, $expDate, $palletNumber, $bin, $bin, $stockRemark);
+            $parts[] = 'remark ' . ($remark !== '' ? 'disimpan' : 'dihapus');
+        }
+        if ($batchChanged) {
+            $stock->setBatch($newBatch !== '' ? $newBatch : null);
+            $stock->updateBatch();
+            $batchRemark = $oldBatch !== ''
+                ? "Batch stok: dari $oldBatch ke " . ($newBatch !== '' ? $newBatch : '-')
+                : "Batch stok: $newBatch";
+            saveMutasi($conn, $transactionCode, $userId, $pallet, $expDate, $palletNumber, $bin, $bin, $batchRemark, $newBatch !== '' ? $newBatch : null);
+            $parts[] = 'batch diubah';
+        }
 
         $conn->commit();
 
@@ -125,8 +153,8 @@ try {
             'success' => true,
             'transaction_code' => $transactionCode,
             'exp_date' => $expDate,
-            'message' => "Remark pallet $palletNumber ($itemCode, exp $expDate) "
-                . ($remark !== '' ? 'disimpan' : 'dihapus') . ". Kode transaksi: $transactionCode",
+            'message' => "Pallet $palletNumber ($itemCode, exp $expDate): " . implode(', ', $parts)
+                . ". Kode transaksi: $transactionCode",
         ]);
     }
 
@@ -147,20 +175,28 @@ try {
     $moved->setExpDate($newExpDate);
     $moved->setPalletNumber($newPallet);
     $moved->setSupplier($pallet['supplier']);
+    $moved->setBatch($batchChanged ? ($newBatch !== '' ? $newBatch : null) : ($pallet['batch'] ?? null));
     $moved->setBin($bin);
     $moved->setQtyActual($pallet['qty_actual']);
     $moved->setConversionFactor($pallet['conversion_factor']);
     $moved->setQtySap($pallet['qty_sap']);
+    $finalBatch = $batchChanged ? ($newBatch !== '' ? $newBatch : null) : ($pallet['batch'] ?? null);
     $moved->setRemark($remark);   // sama dengan remark lama kalau remark tidak diganti
     $moved->stockin();
 
     // 3. Ledger: baris keluar (pallet lama) + baris masuk (pallet baru).
     $change = "Edit exp date: dari $expDate ke $newExpDate";
     saveMutasi($conn, $transactionCode, $userId, $pallet, $expDate, $palletNumber, $bin, null, "$change (jadi pallet $newPallet)");
-    saveMutasi($conn, $transactionCode, $userId, $pallet, $newExpDate, $newPallet, null, $bin, "$change (dari pallet $palletNumber)");
+    saveMutasi($conn, $transactionCode, $userId, $pallet, $newExpDate, $newPallet, null, $bin, "$change (dari pallet $palletNumber)", $finalBatch);
 
     if ($remarkChanged) {
-        saveMutasi($conn, $transactionCode, $userId, $pallet, $newExpDate, $newPallet, $bin, $bin, $stockRemark);
+        saveMutasi($conn, $transactionCode, $userId, $pallet, $newExpDate, $newPallet, $bin, $bin, $stockRemark, $finalBatch);
+    }
+    if ($batchChanged) {
+        $batchRemark = $oldBatch !== ''
+            ? "Batch stok: dari $oldBatch ke " . ($newBatch !== '' ? $newBatch : '-')
+            : "Batch stok: $newBatch";
+        saveMutasi($conn, $transactionCode, $userId, $pallet, $newExpDate, $newPallet, $bin, $bin, $batchRemark, $newBatch !== '' ? $newBatch : null);
     }
 
     $conn->commit();
@@ -182,3 +218,5 @@ try {
     }
     jsonResponse(['success' => false, 'error' => $e->getMessage()], 400);
 }
+
+

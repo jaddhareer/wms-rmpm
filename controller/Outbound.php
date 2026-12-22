@@ -87,6 +87,7 @@ try {
         $transaction->setItemCode($itemCode);
         $transaction->setExpDate($pallet['exp_date']);
         $transaction->setPalletNumber($palletNumber);
+        $transaction->setBatch($pallet['batch'] ?? null);
         $transaction->setQtyActual($qtyActual);
         $transaction->setQtySap($qtySap);
         $transaction->setSourceBin($pallet['bin']);   // bin asal, dari database
@@ -106,3 +107,4 @@ try {
     }
     jsonResponse(['success' => false, 'error' => $e->getMessage()], 400);
 }
+

@@ -8,6 +8,7 @@ class Stock {
     private $expDate;
     private $palletNumber;
     private $supplier;
+    private $batch;
     private $bin;
     private $qtyActual;
     private $conversionFactor;
@@ -19,6 +20,7 @@ class Stock {
     public function setExpDate($expDate)           {$this->expDate = $expDate;}
     public function setPalletNumber($palletNumber) {$this->palletNumber = $palletNumber;}
     public function setSupplier($supplier)         {$this->supplier = $supplier;}
+    public function setBatch($batch)               {$this->batch = $batch;}
     public function setBin($bin)                   {$this->bin = $bin;}
     public function setQtyActual($qtyActual)       {$this->qtyActual = $qtyActual;}
     public function setConversionFactor($factor)   {$this->conversionFactor = $factor;}
@@ -29,9 +31,9 @@ class Stock {
     // dan lebih baik gagal keras (lalu rollback) daripada diam-diam menimpa stok lama.
     public function stockin() {
         $query = 'INSERT INTO ' . $this->table . '
-            (item_code, exp_date, pallet_number, supplier, bin, qty_actual, conversion_factor, qty_sap, remark)
+            (item_code, exp_date, pallet_number, supplier, batch, bin, qty_actual, conversion_factor, qty_sap, remark)
             VALUES
-            (:item_code, :exp_date, :pallet_number, :supplier, :bin, :qty_actual, :conversion_factor, :qty_sap, :remark)';
+            (:item_code, :exp_date, :pallet_number, :supplier, :batch, :bin, :qty_actual, :conversion_factor, :qty_sap, :remark)';
 
         $stmt = $this->conn->prepare($query);
 
@@ -40,6 +42,7 @@ class Stock {
             ':exp_date'          => $this->expDate,
             ':pallet_number'     => $this->palletNumber,
             ':supplier'          => $this->supplier,
+            ':batch'             => $this->batch,
             ':bin'             => $this->bin,
             ':qty_actual'        => $this->qtyActual,
             ':conversion_factor' => $this->conversionFactor,
@@ -161,6 +164,21 @@ class Stock {
         ]);
     }
 
+    // Edit batch/lot manual dari popup detail Stock Overview (khusus admin).
+    public function updateBatch(): void {
+        $query = 'UPDATE ' . $this->table . '
+            SET batch = :batch
+            WHERE item_code = :item_code AND exp_date = :exp_date AND pallet_number = :pallet_number';
+
+        $stmt = $this->conn->prepare($query);
+        $stmt->execute([
+            ':batch'         => $this->batch,
+            ':item_code'     => $this->itemCode,
+            ':exp_date'      => $this->expDate,
+            ':pallet_number' => $this->palletNumber,
+        ]);
+    }
+
     // Ambil satu pallet (butuh setItemCode, setExpDate, setPalletNumber).
     // FOR UPDATE mengunci baris ini sampai commit/rollback, supaya data yang dibaca
     // (bin, sisa qty) tidak berubah oleh proses lain sebelum kita selesai.
@@ -184,7 +202,7 @@ class Stock {
     // conversion_factor diambil dari stock (faktor pallet itu sendiri), bukan default master.
     // supplier ikut dikirim: Bin to Bin hanya boleh menggabung pallet yang supplier-nya sama.
     public function getStockByItemCode($itemCode) {
-        $query = 'SELECT s.item_code, m.description, s.exp_date, s.pallet_number, s.supplier, s.bin,
+        $query = 'SELECT s.item_code, m.description, s.exp_date, s.pallet_number, s.supplier, s.batch, s.bin,
                          s.qty_actual, s.conversion_factor, s.qty_sap, s.remark,
                          m.uom_fisik, m.uom_sap
                   FROM ' . $this->table . ' s
@@ -199,7 +217,7 @@ class Stock {
     }
 
     public function getStockByBin($bin) {
-        $query = 'SELECT s.item_code, m.description, s.exp_date, s.pallet_number, s.supplier, s.bin,
+        $query = 'SELECT s.item_code, m.description, s.exp_date, s.pallet_number, s.supplier, s.batch, s.bin,
                          s.qty_actual, s.conversion_factor, s.qty_sap, s.remark,
                          m.uom_fisik, m.uom_sap
                   FROM ' . $this->table . ' s
@@ -225,11 +243,11 @@ class Stock {
     // halaman selalu cocok dengan isi tabel. Kolom m.* ikut disebut karena satu item_code
     // hanya punya satu baris master (tidak menambah kelompok), dan MySQL mode ketat
     // mewajibkan semua kolom non-agregat ada di GROUP BY.
-    private const LOT_GROUP = 's.item_code, s.exp_date, m.description, m.uom_fisik, m.uom_sap';
+    private const LOT_GROUP = 's.item_code, m.description, m.uom_fisik, m.uom_sap';
 
     // Kolom per pallet (untuk popup detail dan export Excel).
     private const PALLET_COLUMNS = '
-        s.item_code, m.description, s.exp_date, s.pallet_number, s.supplier, s.bin,
+        s.item_code, m.description, s.exp_date, s.pallet_number, s.supplier, s.batch, s.bin,
         s.qty_actual, m.uom_fisik, s.conversion_factor, s.qty_sap, m.uom_sap,
         s.remark, s.updated_at';
 
@@ -245,15 +263,15 @@ class Stock {
         $limit  = max(1, $limit);
         $offset = max(0, $offset);
 
-        $sql = "SELECT s.item_code, m.description, s.exp_date, m.uom_fisik, m.uom_sap,
+        $sql = "SELECT s.item_code, m.description, m.uom_fisik, m.uom_sap,
                        COUNT(*)          AS pallet_count,
                        SUM(s.qty_actual) AS qty_actual,
                        SUM(s.qty_sap)    AS qty_sap,
-                       GROUP_CONCAT(DISTINCT NULLIF(s.remark, '') SEPARATOR '; ') AS remarks
+                       GROUP_CONCAT(DISTINCT NULLIF(s.batch, '') ORDER BY s.batch ASC SEPARATOR ', ') AS batches
                 " . $this->readFrom() . "
                 $where
                 GROUP BY " . self::LOT_GROUP . "
-                ORDER BY s.exp_date ASC, s.item_code ASC
+                ORDER BY s.item_code ASC
                 LIMIT $limit OFFSET $offset";
 
         $stmt = $this->conn->prepare($sql);
@@ -281,16 +299,19 @@ class Stock {
 
     // Pallet-pallet satu lot (popup detail). Filter yang sama tetap berlaku,
     // jadi isi popup selalu cocok dengan angka di baris ringkasannya.
-    public function findLotPallets(array $filters, string $itemCode, string $expDate): array {
+    public function findLotPallets(array $filters, string $itemCode, string $expDate = ''): array {
         [$where, $params] = $this->buildWhere($filters);
 
-        $where .= ' AND s.item_code = ? AND s.exp_date = ?';
+        $where .= ' AND s.item_code = ?';
         $params[] = $itemCode;
-        $params[] = $expDate;
+        if ($expDate !== '') {
+            $where .= ' AND s.exp_date = ?';
+            $params[] = $expDate;
+        }
 
         $sql = 'SELECT ' . self::PALLET_COLUMNS . ' ' . $this->readFrom() . "
                 $where
-                ORDER BY s.pallet_number ASC";
+                ORDER BY s.exp_date ASC, s.pallet_number ASC";
 
         $stmt = $this->conn->prepare($sql);
         $stmt->execute($params);
@@ -355,3 +376,4 @@ class Stock {
         return ['WHERE ' . implode(' AND ', $conditions), $params];
     }
 }
+
