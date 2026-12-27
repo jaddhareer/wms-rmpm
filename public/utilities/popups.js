@@ -43,7 +43,11 @@ export function closePopup(){
 //
 // Overlay-nya terpisah dari openPopup() (sama seperti popup login ulang di auth.js), jadi
 // popup lain yang sedang terbuka tidak ikut tertutup.
-export function confirmDialog({ title, message = '', confirmText = 'OK', cancelText = 'Batal', icon = 'alert-triangle', danger = false }){
+//
+// dismissText: tombol ketiga, untuk pertanyaan yang jawaban "tidak"-nya juga menjalankan sesuatu
+// (mis. sisa qty picking list). Hasilnya jadi true / false / null; null = tidak jadi, termasuk
+// Esc dan klik di luar kotak, supaya salah sentuh tidak dianggap "tidak".
+export function confirmDialog({ title, message = '', confirmText = 'OK', cancelText = 'Batal', dismissText = '', icon = 'alert-triangle', danger = false }){
     const previousFocus = document.activeElement;
 
     const overlay = document.createElement('div');
@@ -58,6 +62,7 @@ export function confirmDialog({ title, message = '', confirmText = 'OK', cancelT
                 <button type="button" class="dialog-cancel" data-icon="x"></button>
                 <button type="button" class="dialog-confirm ${danger ? 'btn-danger-solid' : 'btn-primary'}" data-icon="${icon}"></button>
             </div>
+            ${dismissText ? '<button type="button" class="dialog-dismiss link-btn"></button>' : ''}
         </div>
     `;
 
@@ -80,22 +85,31 @@ export function confirmDialog({ title, message = '', confirmText = 'OK', cancelT
             resolve(result);
         };
 
+        const dismissed = dismissText ? null : false;
+        const dismissButton = overlay.querySelector('.dialog-dismiss');
+        if (dismissButton) {
+            dismissButton.textContent = dismissText;
+            dismissButton.addEventListener('click', () => close(null));
+        }
+
         cancelButton.addEventListener('click', () => close(false));
         confirmButton.addEventListener('click', () => close(true));
 
         // Klik area gelap di luar kotak = batal.
         overlay.addEventListener('click', (e) => {
-            if (e.target === overlay) close(false);
+            if (e.target === overlay) close(dismissed);
         });
 
         overlay.addEventListener('keydown', (e) => {
             if (e.key === 'Escape') {
                 e.stopPropagation();
-                close(false);
+                close(dismissed);
             } else if (e.key === 'Tab') {
-                // Fokus tetap berputar di dua tombol dialog, tidak lari ke halaman di belakangnya.
+                // Fokus tetap berputar di tombol dialog, tidak lari ke halaman di belakangnya.
                 e.preventDefault();
-                (document.activeElement === cancelButton ? confirmButton : cancelButton).focus();
+                const buttons = [cancelButton, confirmButton, dismissButton].filter(Boolean);
+                const step = e.shiftKey ? buttons.length - 1 : 1;
+                buttons[(buttons.indexOf(document.activeElement) + step) % buttons.length].focus();
             }
         });
     });

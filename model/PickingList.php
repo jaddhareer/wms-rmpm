@@ -8,6 +8,15 @@
 class PickingList {
     private $conn;
 
+    // Baris "sisa": qty yang di-Submit kurang dan operator memilih mengambil sisanya dari pallet lain
+    // (addRemainder). Selama belum di-Ganti, baris itu masih menunjuk ke pallet asalnya, yang sudah
+    // diambil di daftar yang sama. Baris biasa tidak pernah begitu, jadi tidak perlu kolom penanda.
+    // Baris ini tidak memesan pallet apa pun dan tidak bisa di-Submit sebelum palletnya dipilih.
+    private const NEEDS_PALLET = "(p.status = 'OPEN' AND p.replace_reason IS NULL AND EXISTS (
+        SELECT 1 FROM picking_list_pallets d
+        WHERE d.picking_list_id = p.picking_list_id AND d.status = 'PICKED'
+          AND d.item_code = p.item_code AND d.exp_date = p.exp_date AND d.pallet_number = p.pallet_number))";
+
     public function __construct($conn) {$this->conn = $conn;}
 
     private function run(string $sql, array $params = []): PDOStatement {
@@ -26,7 +35,7 @@ class PickingList {
             "SELECT p.item_code, p.exp_date, p.pallet_number, l.list_code
              FROM picking_list_pallets p
              JOIN picking_lists l ON l.id = p.picking_list_id
-             WHERE p.status = 'OPEN'"
+             WHERE p.status = 'OPEN' AND NOT " . self::NEEDS_PALLET
         )->fetchAll(PDO::FETCH_ASSOC);
 
         $map = [];
@@ -91,6 +100,18 @@ class PickingList {
         );
     }
 
+    // Sisa qty dari baris $row yang baru saja di-Submit, akan diambil dari pallet lain. suggested_* =
+    // pallet asalnya ($pallet, data dari saveOutboundRow), supaya riwayatnya terlihat di tab Selesai.
+    public function addRemainder(array $row, array $pallet, float $qtyRest): void {
+        $this->addPallet((int) $row['picking_list_id'], [
+            'item_code'     => $row['item_code'],
+            'exp_date'      => $row['exp_date'],
+            'pallet_number' => $row['pallet_number'],
+            'batch'         => $pallet['batch'],
+            'bin'           => $pallet['bin'],
+        ], $qtyRest);
+    }
+
     // Kunci kepala daftar sampai commit: Submit, Ganti, dan Tutup daftar yang sama jadi bergantian.
     public function lockList(int $listId): array|false {
         return $this->run('SELECT * FROM picking_lists WHERE id = ? FOR UPDATE', [$listId])->fetch(PDO::FETCH_ASSOC);
@@ -98,7 +119,8 @@ class PickingList {
 
     public function lockPallet(int $listId, int $rowId): array|false {
         return $this->run(
-            'SELECT * FROM picking_list_pallets WHERE id = ? AND picking_list_id = ? FOR UPDATE',
+            'SELECT p.*, ' . self::NEEDS_PALLET . ' AS needs_pallet
+             FROM picking_list_pallets p WHERE p.id = ? AND p.picking_list_id = ? FOR UPDATE',
             [$rowId, $listId]
         )->fetch(PDO::FETCH_ASSOC);
     }
@@ -222,12 +244,42 @@ class PickingList {
         )->fetchAll(PDO::FETCH_ASSOC);
     }
 
+    // Material yang dikirim kurang dari permintaan: [picking_list_id => [{ description, uom, qty_missing }]].
+    // qty_missing = diminta - dikirim, dalam satuan permintaan. Apa pun sebabnya ikut terhitung: stok
+    // kurang saat daftar dibuat, qty diambil kurang, atau daftar ditutup.
+    public function findMissing(array $listIds): array {
+        if (!$listIds) return [];
+        $marks = implode(',', array_fill(0, count($listIds), '?'));
+        $rows = $this->run(
+            "SELECT i.picking_list_id, i.item_code, m.description,
+                    CASE WHEN i.request_unit = 'sap' THEN m.uom_sap ELSE m.uom_fisik END AS uom,
+                    ROUND(i.qty_requested - COALESCE(SUM(CASE WHEN i.request_unit = 'sap' THEN t.qty_sap ELSE p.qty_taken END), 0), 3) AS qty_missing
+             FROM picking_list_items i
+             JOIN material_master m ON m.item_code = i.item_code
+             LEFT JOIN picking_list_pallets p ON p.picking_list_id = i.picking_list_id AND p.item_code = i.item_code AND p.status = 'PICKED'
+             LEFT JOIN transactions t ON t.transaction_code = p.transaction_code AND t.item_code = p.item_code
+                  AND t.exp_date = p.exp_date AND t.pallet_number = p.pallet_number
+             WHERE i.picking_list_id IN ($marks)
+             GROUP BY i.id, i.picking_list_id, i.item_code, m.description, i.request_unit, m.uom_sap, m.uom_fisik, i.qty_requested
+             HAVING qty_missing > 0
+             ORDER BY i.id",
+            array_values($listIds)
+        )->fetchAll(PDO::FETCH_ASSOC);
+
+        $map = [];
+        foreach ($rows as $row) {
+            $map[$row['picking_list_id']][] = $row;
+        }
+        return $map;
+    }
+
     // Pallet satu daftar, urut bin. Yang belum diambil memakai bin, batch, dan isi pallet SEKARANG
     // (pallet bisa sudah dipindah lewat Bin to Bin); yang sudah diambil memakai catatan saat Submit.
     // qty_sap = qty SAP dari qty_plan (belum diambil) atau dari ledger (sudah diambil). Aturannya sama
     // dengan saveOutboundRow(): seluruh isi pallet = sisa qty SAP persis, sebagian = qty x faktor pallet.
     // supplier dibaca dari stock, karena supplier pallet tidak pernah berubah.
     // is_expired: belum diambil = lewat exp hari ini, sudah diambil = lewat exp pada hari diambil.
+    // needs_pallet: baris sisa yang belum dipilihkan pallet (lihat NEEDS_PALLET).
     public function findPallets(int $listId): array {
         return $this->run(
             "SELECT p.id, p.item_code, m.description, m.uom_fisik, m.uom_sap,
@@ -246,7 +298,8 @@ class PickingList {
                          ELSE ROUND(p.qty_plan * s.conversion_factor, 4) END AS qty_sap,
                     s.supplier, o.supplier AS suggested_supplier,
                     p.exp_date < DATE(COALESCE(p.picked_at, ?)) AS is_expired,
-                    s.remark AS stock_remark
+                    s.remark AS stock_remark,
+                    " . self::NEEDS_PALLET . " AS needs_pallet
              FROM picking_list_pallets p
              JOIN material_master m ON m.item_code = p.item_code
              LEFT JOIN stock s ON s.item_code = p.item_code AND s.exp_date = p.exp_date AND s.pallet_number = p.pallet_number

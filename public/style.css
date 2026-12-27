@@ -906,6 +906,7 @@ tr.is-inactive > td { color: var(--muted); }
 .dialog h3 { margin: 0 0 6px; font-size: 18px; }
 .dialog p { margin: 0; color: var(--text-2); }
 .dialog-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 22px; }
+.dialog-dismiss { margin-top: 14px; }
 
 /* 8. Autocomplete (utilities/autocomplete.js) ---------------------------- */
 .ac-wrap { position: relative; display: block; min-width: 0; }
@@ -1109,6 +1110,8 @@ p.dash-note:empty { display: none; }
 .picking-table .picking-supplier { min-width: 130px; white-space: normal; }
 .picking-row > tr > td, .picking-row > tr:hover > td { background: none; border-bottom: 0; }
 .picking-row + .picking-row > tr:first-child > td { border-top: 1px solid var(--border); }
+.picking-row.is-waiting { background: #fde9df; } /* sisa qty yang belum dipilihkan pallet */
+.picking-waiting { position: sticky; left: 10px; display: grid; justify-items: start; gap: 6px; width: min(100%, 260px); white-space: normal; }
 .picking-row.is-checked { background: var(--accent-soft); }
 /* Catatan tetap terlihat (menempel di kiri) walau tabelnya digeser. */
 .picking-notes > td { padding-top: 0; white-space: normal; }

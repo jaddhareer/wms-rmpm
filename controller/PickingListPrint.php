@@ -53,6 +53,14 @@ unset($item);
 $position = array_flip(array_keys($groups));
 usort($items, fn($a, $b) => ($position[$a['item_code']] ?? PHP_INT_MAX) <=> ($position[$b['item_code']] ?? PHP_INT_MAX));
 
+// Baris sisa yang belum dipilihkan pallet masih menunjuk ke pallet lama: jangan dicetak seolah harus diambil di sana.
+foreach ($pallets as &$p) {
+    if ($p['needs_pallet']) {
+        $p = ['bin' => 'Belum dipilih', 'supplier' => '', 'pallet_number' => '', 'batch' => '', 'exp_date' => '', 'is_expired' => 0] + $p;
+    }
+}
+unset($p);
+
 $statusLabels = ['OPEN' => 'Belum diambil', 'PICKED' => 'Sudah diambil', 'CANCELLED' => 'Dibatalkan'];
 
 // Tanda tangan hanya untuk daftar yang sudah selesai dan memang ada barang yang diserahkan

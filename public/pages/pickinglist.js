@@ -171,6 +171,11 @@ function openCardHtml(list, today){
         </button>`;
 }
 
+// Material yang dikirim kurang dari permintaan (dihitung server, hanya untuk daftar selesai / ditutup).
+function missingHtml(missing){
+    return missing.map(item => `<span class="picking-card-note"><span class="badge badge-short">Kurang ${formatNumber(item.qty_missing)} ${escapeHtml(item.uom)}</span> ${escapeHtml(item.description)}</span>`).join('');
+}
+
 function doneCardHtml(list){
     const closed = list.status === 'CLOSED';
 
@@ -186,6 +191,7 @@ function doneCardHtml(list){
                 ${Number(list.picked_count)} dari ${Number(list.pallet_count)} pallet diambil ·
                 ${closed ? 'ditutup' : 'selesai'} ${formatDateTime(list.finished_at)} oleh ${escapeHtml(list.finished_by_name)}
             </span>
+            ${missingHtml(list.missing)}
         </button>`;
 }
 
@@ -302,6 +308,20 @@ function openRowHtml(row){
         </tbody>`;
 }
 
+// Sisa qty yang belum dipilihkan pallet: belum bisa dicentang, hanya ada tombol untuk memilih.
+function waitingRowHtml(row){
+    return `
+        <tbody class="picking-row is-waiting" data-wait-id="${Number(row.id)}">
+            <tr>
+                <td colspan="7"><div class="picking-waiting">
+                    <b>Sisa ${formatNumber(row.qty_plan)} ${escapeHtml(row.uom_fisik)} = ${formatQtySap(row.qty_sap)} ${escapeHtml(row.uom_sap)}, belum ada pallet</b>
+                    <small>Dari pallet ${escapeHtml(row.pallet_number)}, ${escapeHtml(row.suggested_bin)}</small>
+                    <button type="button" class="btn-replace btn-sm btn-primary" data-icon="swap">Ganti</button>
+                </div></td>
+            </tr>
+        </tbody>`;
+}
+
 function pickedRowHtml(row){
     return `
         <tbody class="picking-row">
@@ -377,13 +397,14 @@ function requestTotalHtml(item, picked){
 
 function showOpenDetail(data, takenBy){
     const { list } = data;
-    const rows = data.pallets.filter(p => p.status === 'OPEN'); // sudah urut bin dari server
+    const openRows = data.pallets.filter(p => p.status === 'OPEN'); // sudah urut bin dari server
+    const rows = openRows.filter(p => !Number(p.needs_pallet));
     const picked = data.pallets.filter(p => p.status === 'PICKED');
 
     // Total tampil sekali per material: di tabel yang belum diambil, atau di "Sudah diambil" kalau
     // semua palletnya sudah diambil.
     const totalHtml = (itemCode) => requestTotalHtml(data.items.find(i => i.item_code === itemCode), picked);
-    const pickedTotalHtml = (itemCode) => rows.some(row => row.item_code === itemCode) ? '' : totalHtml(itemCode);
+    const pickedTotalHtml = (itemCode) => openRows.some(row => row.item_code === itemCode) ? '' : totalHtml(itemCode);
 
     // Isian operator per baris. Disimpan ke server setiap berubah (saveRow).
     const state = new Map(rows.map(row => [Number(row.id), {
@@ -395,7 +416,7 @@ function showOpenDetail(data, takenBy){
 
     const box = openPopup(`
         ${detailHeadHtml(data)}
-        ${materialTablesHtml(rows, openRowHtml, totalHtml)}
+        ${materialTablesHtml(openRows, row => Number(row.needs_pallet) ? waitingRowHtml(row) : openRowHtml(row), totalHtml)}
         ${picked.length > 0 ? `
             <h3 class="picking-subtitle">Sudah diambil (${picked.length})</h3>
             ${materialTablesHtml(picked, pickedRowHtml, pickedTotalHtml)}` : ''}
@@ -497,10 +518,11 @@ function showOpenDetail(data, takenBy){
         else if (button.matches('.btn-print')) openPrint(list.list_code);
         else if (button.matches('.btn-close-list')) closeList(data);
         else if (button.matches('.btn-replace')) {
-            const item = state.get(Number(button.closest('.picking-row').dataset.id));
+            const { id, waitId } = button.closest('.picking-row').dataset;
+            const row = openRows.find(r => Number(r.id) === Number(id ?? waitId));
             button.disabled = true;
             await queue; // isian baris lain tersimpan dulu, popup ini akan digambar ulang
-            openReplace(list, item.row, takenInput.value);
+            openReplace(list, row, takenInput.value);
         }
         else if (button.matches('.btn-submit-list')) submit();
     });
@@ -518,7 +540,27 @@ function showOpenDetail(data, takenBy){
             }
         }
 
+        // Qty kurang: ditanya per pallet, karena jawabannya bisa berbeda. Batal = tidak ada yang di-Submit.
+        const restOpen = new Set(); // id baris yang sisanya akan diambil dari pallet lain
         submitButton.disabled = true;
+        for (const { row, qty } of checked) {
+            const rest = Number((Number(row.qty_plan) - qty).toFixed(3));
+            if (rest <= 0) continue;
+            const answer = await confirmDialog({
+                title: `Sisa ${formatNumber(rest)} ${row.uom_fisik} diambil dari pallet lain?`,
+                message: `${row.description}, ${row.bin} pallet ${row.pallet_number}: diambil ${formatNumber(qty)} dari ${formatNumber(row.qty_plan)} ${row.uom_fisik}. Kalau ya, sisanya tetap di daftar ini dan palletnya dipilih lewat Ganti.`,
+                confirmText: 'Ya, pallet lain',
+                cancelText: 'Tidak, cukup',
+                dismissText: 'Batal Submit',
+                icon: 'swap',
+            });
+            if (answer === null || !box.isConnected) {
+                submitButton.disabled = false;
+                return;
+            }
+            if (answer) restOpen.add(row.id);
+        }
+
         try {
             await queue;
             const result = await api('submit', { body: {
@@ -526,10 +568,11 @@ function showOpenDetail(data, takenBy){
                 taken_by: takenInput.value.trim(),
                 rows: checked.map(({ row, qty, reason }) => ({
                     row_id: row.id, exp_date: row.exp_date, pallet_number: row.pallet_number, qty, qty_reason: reason,
+                    rest_open: restOpen.has(row.id),
                 })),
             } });
 
-            toast(`Berhasil disimpan: ${result.transaction_code}${result.finished ? `. ${list.list_code} selesai` : ''}`, 'success');
+            toast(`Berhasil disimpan: ${result.transaction_code}${result.finished ? `. ${list.list_code} selesai` : restOpen.size > 0 ? '. Pilih pallet untuk sisanya lewat Ganti' : ''}`, 'success');
             // Popup bisa sudah ditutup operator selama menunggu; jangan dibuka lagi.
             if (box.isConnected) {
                 if (result.finished) closePopup();
@@ -592,8 +635,9 @@ async function openReplace(list, row, takenBy){
     if (myRequest !== detailRequest || !q('#picking-list')) return;
 
     const pallets = data.data;
+    const waiting = Number(row.needs_pallet) === 1; // sisa qty, belum punya pallet
     const box = openPopup(`
-        <h3>Ganti pallet ${escapeHtml(row.pallet_number)}</h3>
+        <h3>${waiting ? 'Pilih pallet untuk sisa' : `Ganti pallet ${escapeHtml(row.pallet_number)}`}</h3>
         <p class="hint">${escapeHtml(row.description)} (${escapeHtml(row.item_code)}) · ${escapeHtml(row.bin)} · exp ${escapeHtml(row.exp_date)} · perlu ${formatNumber(row.qty_plan)} ${escapeHtml(row.uom_fisik)} (${formatQtySap(row.qty_sap)} ${escapeHtml(row.uom_sap)})</p>
         <div class="field">
             <label for="replace-reason">Alasan (wajib)</label>
@@ -628,6 +672,7 @@ async function openReplace(list, row, takenBy){
     box.classList.add('picking-popup');
 
     const reasonInput = box.querySelector('#replace-reason');
+    if (waiting) reasonInput.value = `Sisa dari pallet ${row.pallet_number}`;
 
     box.addEventListener('click', async (e) => {
         const button = e.target.closest('button');
@@ -674,6 +719,7 @@ function showDoneDetail(data){
     const box = openPopup(`
         ${detailHeadHtml(data)}
         <p class="table-info">${list.status === 'CLOSED' ? 'Ditutup' : 'Selesai'} ${formatDateTime(list.finished_at)} oleh ${escapeHtml(list.finished_by_name)}</p>
+        ${data.missing.length > 0 ? `<div class="callout mb"><b>Dikirim kurang dari permintaan</b>${data.missing.map(item => `<div>${missingHtml([item])}</div>`).join('')}</div>` : ''}
         <div class="table-wrap">
             <table>
                 <thead>

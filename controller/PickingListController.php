@@ -9,7 +9,8 @@
 //     GET  ?action=candidates&id=1&row=2 -> pallet pengganti untuk satu baris (item sama, urut exp)
 //     POST ?action=check    { list_id, row_id, checked, qty, qty_reason }        simpan centang (stok belum berubah)
 //     POST ?action=replace  { list_id, row_id, exp_date, pallet_number, reason } ganti pallet
-//     POST ?action=submit   { list_id, taken_by, rows: [{ row_id, exp_date, pallet_number, qty, qty_reason }] }
+//     POST ?action=submit   { list_id, taken_by, rows: [{ row_id, exp_date, pallet_number, qty, qty_reason, rest_open }] }
+//          rest_open = true (hanya kalau qty kurang): sisanya tetap OPEN sebagai baris baru, palletnya dipilih lewat Ganti
 //
 //   Khusus aksi 'manage-picking' (admin, lihat ROLE_ACTIONS di helper.php):
 //     POST ?action=suggest  { items: [{ item_code, unit, qty, allow_expired }], skip: [{ item_code, exp_date, pallet_number }] }
@@ -67,9 +68,16 @@ class PickingListController {
         $totalPages = max(1, (int) ceil($total / PICKING_PER_PAGE));
         $page       = min(max(1, (int) ($_GET['page'] ?? 1)), $totalPages);
 
+        $lists   = $this->picking->findFinished(PICKING_PER_PAGE, ($page - 1) * PICKING_PER_PAGE);
+        $missing = $this->picking->findMissing(array_column($lists, 'id'));
+        foreach ($lists as &$list) {
+            $list['missing'] = $missing[$list['id']] ?? [];
+        }
+        unset($list);
+
         jsonResponse([
             'success'     => true,
-            'data'        => $this->picking->findFinished(PICKING_PER_PAGE, ($page - 1) * PICKING_PER_PAGE),
+            'data'        => $lists,
             'page'        => $page,
             'total'       => $total,
             'total_pages' => $totalPages,
@@ -92,6 +100,8 @@ class PickingListController {
             'list'    => $list,
             'items'   => $this->picking->findItems((int) $list['id']),
             'pallets' => $this->picking->findPallets((int) $list['id']),
+            // Selama OPEN belum bisa disebut kurang: masih ada yang akan diambil.
+            'missing' => $list['status'] !== 'OPEN' ? ($this->picking->findMissing([$list['id']])[$list['id']] ?? []) : [],
         ]);
     }
 
@@ -245,6 +255,10 @@ class PickingListController {
         $row  = $this->lockOpenRow($list, (int) ($data['row_id'] ?? 0));
         $this->picking->lockStock([$row['item_code']]);
 
+        if ($expDate === $row['exp_date'] && $palletNumber === (int) $row['pallet_number']) {
+            throw new Exception('Pilih pallet lain, bukan pallet yang sama');
+        }
+
         // item_code selalu dari baris daftar, bukan dari browser: pengganti pasti item yang sama.
         $this->stock->setItemCode($row['item_code']);
         $this->stock->setExpDate($expDate);
@@ -317,6 +331,10 @@ class PickingListController {
                 throw new Exception("$label: pallet sudah diganti dari perangkat lain, buka ulang daftar ini");
             }
 
+            if ($row['needs_pallet']) {
+                throw new Exception("Sisa item {$row['item_code']} belum punya pallet, pilih dulu lewat Ganti");
+            }
+
             $qty    = round((float) ($input['qty'] ?? 0), 3);
             $plan   = (float) $row['qty_plan'];
             $reason = sanitize($input['qty_reason'] ?? '');
@@ -348,6 +366,12 @@ class PickingListController {
                 'taken_by'         => $takenBy !== '' ? $takenBy : null,
                 'user_id'          => $this->userId,
             ]);
+
+            // Pilihan operator saat qty kurang. Tidak dipilih = cukup segini, tab Selesai menampilkan "Kurang X".
+            $rest = round($plan - $qty, 3);
+            if ($rest > 0 && ($input['rest_open'] ?? false) === true) {
+                $this->picking->addRemainder($row, $pallet, $rest);
+            }
         }
 
         $finished = $this->picking->countOpenPallets($listId) === 0;
