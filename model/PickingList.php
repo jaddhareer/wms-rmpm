@@ -86,16 +86,17 @@ class PickingList {
         );
     }
 
-    // $pallet = baris stok (Stock::getStockByItemCode) yang disarankan.
-    public function addPallet(int $listId, array $pallet, float $qtyPlan): void {
+    // $pallet = baris stok (Stock::getStockByItemCode) yang disarankan. $reason hanya untuk pallet
+    // tambahan (PICKING_EXTRA_MARK): bukan saran sistem, dipilih operator karena pengganti kurang isinya.
+    public function addPallet(int $listId, array $pallet, float $qtyPlan, ?string $reason = null): void {
         $this->run(
             'INSERT INTO picking_list_pallets
                 (picking_list_id, item_code, suggested_exp, suggested_pallet, suggested_batch, suggested_bin,
-                 exp_date, pallet_number, qty_plan)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+                 exp_date, pallet_number, qty_plan, replace_reason)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
             [
                 $listId, $pallet['item_code'], $pallet['exp_date'], $pallet['pallet_number'], $pallet['batch'], $pallet['bin'],
-                $pallet['exp_date'], $pallet['pallet_number'], $qtyPlan,
+                $pallet['exp_date'], $pallet['pallet_number'], $qtyPlan, $reason,
             ]
         );
     }
@@ -181,6 +182,10 @@ class PickingList {
     }
 
     // $status = DONE (semua diambil) atau CLOSED (ditutup admin).
+    public function saveNote(int $listId, string $note): void {
+        $this->run('UPDATE picking_lists SET note = ? WHERE id = ?', [$note, $listId]);
+    }
+
     public function finish(int $listId, string $status, int $userId): void {
         $this->run(
             "UPDATE picking_lists SET status = ?, finished_by = ?, finished_at = CURRENT_TIMESTAMP WHERE id = ? AND status = 'OPEN'",
@@ -244,24 +249,27 @@ class PickingList {
         )->fetchAll(PDO::FETCH_ASSOC);
     }
 
-    // Material yang dikirim kurang dari permintaan: [picking_list_id => [{ description, uom, qty_missing }]].
-    // qty_missing = diminta - dikirim, dalam satuan permintaan. Apa pun sebabnya ikut terhitung: stok
-    // kurang saat daftar dibuat, qty diambil kurang, atau daftar ditutup.
-    public function findMissing(array $listIds): array {
+    // Material yang dikirim tidak sama dengan permintaan: [picking_list_id => [{ description, uom, qty_diff }]].
+    // qty_diff = dikirim - diminta, dalam satuan permintaan. Negatif = kurang, apa pun sebabnya: stok
+    // kurang saat daftar dibuat, qty diambil kurang, atau daftar ditutup. Positif = lebih. Diminta
+    // dalam UoM SAP: baru ditandai kalau lebihnya minimal satu unit utuh, di bawah itu hanya pembulatan
+    // ke unit utuh (aturan yang sama ada di requestTotal() pickinglist.js).
+    public function findDifferences(array $listIds): array {
         if (!$listIds) return [];
         $marks = implode(',', array_fill(0, count($listIds), '?'));
         $rows = $this->run(
             "SELECT i.picking_list_id, i.item_code, m.description,
                     CASE WHEN i.request_unit = 'sap' THEN m.uom_sap ELSE m.uom_fisik END AS uom,
-                    ROUND(i.qty_requested - COALESCE(SUM(CASE WHEN i.request_unit = 'sap' THEN t.qty_sap ELSE p.qty_taken END), 0), 3) AS qty_missing
+                    ROUND(COALESCE(SUM(CASE WHEN i.request_unit = 'sap' THEN t.qty_sap ELSE p.qty_taken END), 0) - i.qty_requested, 3) AS qty_diff
              FROM picking_list_items i
              JOIN material_master m ON m.item_code = i.item_code
              LEFT JOIN picking_list_pallets p ON p.picking_list_id = i.picking_list_id AND p.item_code = i.item_code AND p.status = 'PICKED'
              LEFT JOIN transactions t ON t.transaction_code = p.transaction_code AND t.item_code = p.item_code
                   AND t.exp_date = p.exp_date AND t.pallet_number = p.pallet_number
+             LEFT JOIN stock s ON s.item_code = p.item_code AND s.exp_date = p.exp_date AND s.pallet_number = p.pallet_number
              WHERE i.picking_list_id IN ($marks)
              GROUP BY i.id, i.picking_list_id, i.item_code, m.description, i.request_unit, m.uom_sap, m.uom_fisik, i.qty_requested
-             HAVING qty_missing > 0
+             HAVING qty_diff < 0 OR qty_diff >= CASE WHEN i.request_unit = 'sap' THEN MIN(s.conversion_factor) - 0.0005 ELSE 0.001 END
              ORDER BY i.id",
             array_values($listIds)
         )->fetchAll(PDO::FETCH_ASSOC);
@@ -275,7 +283,8 @@ class PickingList {
 
     // Pallet satu daftar, urut bin. Yang belum diambil memakai bin, batch, dan isi pallet SEKARANG
     // (pallet bisa sudah dipindah lewat Bin to Bin); yang sudah diambil memakai catatan saat Submit.
-    // qty_sap = qty SAP dari qty_plan (belum diambil) atau dari ledger (sudah diambil). Aturannya sama
+    // qty_target = yang akan diambil: isian operator (qty_pick), atau qty_plan kalau belum diubah.
+    // qty_sap = qty SAP dari qty_target (belum diambil) atau dari ledger (sudah diambil). Aturannya sama
     // dengan saveOutboundRow(): seluruh isi pallet = sisa qty SAP persis, sebagian = qty x faktor pallet.
     // supplier dibaca dari stock, karena supplier pallet tidak pernah berubah.
     // is_expired: belum diambil = lewat exp hari ini, sudah diambil = lewat exp pada hari diambil.
@@ -286,6 +295,7 @@ class PickingList {
                     p.suggested_exp, p.suggested_pallet, p.suggested_batch, p.suggested_bin,
                     p.exp_date, p.pallet_number, p.qty_plan, p.replace_reason,
                     p.is_checked, p.qty_pick, p.qty_reason,
+                    COALESCE(p.qty_pick, p.qty_plan) AS qty_target,
                     p.status, p.qty_taken, p.transaction_code, p.taken_by, p.picked_at,
                     COALESCE(u.full_name, u.username) AS picked_by_name,
                     CASE WHEN p.status = 'PICKED' THEN p.taken_bin   ELSE COALESCE(s.bin, p.suggested_bin) END AS bin,
@@ -294,8 +304,8 @@ class PickingList {
                     COALESCE(s.qty_sap, 0) AS stock_sap,
                     s.conversion_factor,
                     CASE WHEN p.status = 'PICKED' THEN t.qty_sap
-                         WHEN ABS(p.qty_plan - s.qty_actual) < 0.0005 THEN s.qty_sap
-                         ELSE ROUND(p.qty_plan * s.conversion_factor, 4) END AS qty_sap,
+                         WHEN ABS(COALESCE(p.qty_pick, p.qty_plan) - s.qty_actual) < 0.0005 THEN s.qty_sap
+                         ELSE ROUND(COALESCE(p.qty_pick, p.qty_plan) * s.conversion_factor, 4) END AS qty_sap,
                     s.supplier, o.supplier AS suggested_supplier,
                     p.exp_date < DATE(COALESCE(p.picked_at, ?)) AS is_expired,
                     s.remark AS stock_remark,

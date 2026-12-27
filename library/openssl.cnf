@@ -1,0 +1,5 @@
+# Dipakai library/WebPush.php saat membuat kunci. Sengaja kosong: PHP di Windows gagal membuat
+# kunci kalau file konfigurasi bawaannya tidak ditemukan, padahal isinya tidak diperlukan.
+[req]
+distinguished_name = dn
+[dn]

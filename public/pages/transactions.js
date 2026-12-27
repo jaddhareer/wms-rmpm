@@ -4,7 +4,7 @@ import { toast } from "../utilities/toast.js";
 import { openPopup, closePopup } from "../utilities/popups.js";
 import { paginationHtml } from "../utilities/pagination.js";
 import { dropdown } from "../utilities/dropdown.js";
-import { navigateTo } from "../utilities/router.js";
+import { navigateTo, replaceParams } from "../utilities/router.js";
 
 const API = 'controller/TransactionController.php';
 const TYPES = ['INBOUND', 'OUTBOUND', 'MUTASI', 'RETUR'];
@@ -30,7 +30,8 @@ let requestId = 0;
 // Di layar lebar panel selalu tampil (lihat .filter-bar di style.css).
 let filtersOpen = false;
 
-export function transactions(){
+// params.code (dari klik notifikasi) = langsung buka detail transaksi itu, sekali pakai.
+export function transactions(params = {}){
     const f = state.filters;
 
     // Nilai awal input diambil dari state -> filter lama muncul lagi saat halaman dibuka ulang.
@@ -162,6 +163,11 @@ export function transactions(){
 
     renderFilterCount();
     loadData();
+
+    if (params.code) {
+        replaceParams('transactions');
+        showDetail(params.code);
+    }
 }
 
 function toggleFilters(){

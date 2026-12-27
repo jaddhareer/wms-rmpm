@@ -1,0 +1,12 @@
+{
+    "name": "WMS RMPM",
+    "short_name": "WMS RMPM",
+    "start_url": "./",
+    "scope": "./",
+    "display": "standalone",
+    "background_color": "#1f2124",
+    "theme_color": "#1f2124",
+    "icons": [
+        { "src": "public/icon.jpg", "sizes": "200x200", "type": "image/jpeg" }
+    ]
+}

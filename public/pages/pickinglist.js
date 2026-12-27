@@ -5,7 +5,7 @@ import { openPopup, closePopup, confirmDialog } from "../utilities/popups.js";
 import { materialAutocomplete, ITEM_CODE_PATTERN } from "../utilities/materialAutocomplete.js";
 import { scanButtonHtml } from "../utilities/scanner.js";
 import { paginationHtml } from "../utilities/pagination.js";
-import { navigateTo } from "../utilities/router.js";
+import { navigateTo, replaceParams } from "../utilities/router.js";
 import { refreshPickingCount } from "../utilities/pickingCount.js";
 
 // Menu Picking List, tiga tampilan (parameter ?view= di URL):
@@ -46,6 +46,7 @@ export function hasUnsubmitted(){
     return draft.items.length > 0;
 }
 
+// params.id (dari klik notifikasi) = langsung buka detail daftar itu, sekali pakai.
 export function pickinglist(params = {}){
     const canManage = canDo('manage-picking');
 
@@ -53,6 +54,11 @@ export function pickinglist(params = {}){
         renderCreate();
     } else {
         renderLists(params.view === 'done' && canManage, canManage);
+    }
+
+    if (params.id) {
+        replaceParams('pickinglist');
+        openDetail(params.id);
     }
 }
 
@@ -171,9 +177,12 @@ function openCardHtml(list, today){
         </button>`;
 }
 
-// Material yang dikirim kurang dari permintaan (dihitung server, hanya untuk daftar selesai / ditutup).
-function missingHtml(missing){
-    return missing.map(item => `<span class="picking-card-note"><span class="badge badge-short">Kurang ${formatNumber(item.qty_missing)} ${escapeHtml(item.uom)}</span> ${escapeHtml(item.description)}</span>`).join('');
+// Material yang dikirim kurang / lebih dari permintaan (dihitung server, hanya untuk daftar selesai / ditutup).
+function differencesHtml(differences){
+    return differences.map(item => {
+        const diff = Number(item.qty_diff);
+        return `<span class="picking-card-note"><span class="badge ${diff < 0 ? 'badge-short' : 'badge-over'}">${diff < 0 ? 'Kurang' : 'Lebih'} ${formatNumber(Math.abs(diff))} ${escapeHtml(item.uom)}</span> ${escapeHtml(item.description)}</span>`;
+    }).join('');
 }
 
 function doneCardHtml(list){
@@ -191,7 +200,7 @@ function doneCardHtml(list){
                 ${Number(list.picked_count)} dari ${Number(list.pallet_count)} pallet diambil ·
                 ${closed ? 'ditutup' : 'selesai'} ${formatDateTime(list.finished_at)} oleh ${escapeHtml(list.finished_by_name)}
             </span>
-            ${missingHtml(list.missing)}
+            ${differencesHtml(list.differences)}
         </button>`;
 }
 
@@ -247,12 +256,21 @@ function pickedInfoHtml(row){
         ${row.qty_reason ? `<div>Qty kurang dari ${formatNumber(row.qty_plan)}: ${escapeHtml(row.qty_reason)}</div>` : ''}`;
 }
 
+// replace_reason pallet tambahan, sama dengan PICKING_EXTRA_MARK di PickingListController.php.
+const EXTRA_MARK = 'Pallet tambahan';
+
+// Pallet yang ditambahkan operator (bukan saran sistem) dan belum diganti lagi.
+function isExtra(row){
+    return row.replace_reason === EXTRA_MARK && !isReplaced(row);
+}
+
 function isReplaced(row){
     return row.exp_date !== row.suggested_exp || Number(row.pallet_number) !== Number(row.suggested_pallet);
 }
 
 function replacedInfoHtml(row){
     if (!row.replace_reason) return '';
+    if (isExtra(row)) return `<div>${EXTRA_MARK}</div>`;
     return `<div>${isReplaced(row)
         ? `Pengganti pallet ${escapeHtml(row.suggested_pallet)} exp ${escapeHtml(row.suggested_exp)} (${escapeHtml(row.suggested_bin)})`
         : 'Kembali ke pallet yang disarankan'}: ${escapeHtml(row.replace_reason)}</div>`;
@@ -272,7 +290,14 @@ function palletMetaHtml(row){
     </div>`;
 }
 
-// Satu baris pallet yang belum diambil. Angka batas: tidak melebihi rencana maupun isi pallet.
+// Qty terbanyak satu baris: sesuai permintaan, kecuali pallet pengganti = sampai isi palletnya
+// (sama dengan maxQty() di PickingListController.php).
+function maxQty(row){
+    const plan = Number(row.qty_plan);
+    return row.replace_reason ? Math.max(plan, Number(row.stock_qty)) : plan;
+}
+
+// Satu baris pallet yang belum diambil. Angka batas: maxQty() dan isi pallet.
 function openRowHtml(row){
     const stock = Number(row.stock_qty);
     const plan = Number(row.qty_plan);
@@ -292,8 +317,8 @@ function openRowHtml(row){
                 <td><label for="pick-${id}">${binHtml(row)}</label></td>
                 ${palletCellsHtml(row)}
                 <td class="num">
-                    <input type="number" class="picking-qty-input" min="0" max="${plan}" step="any" inputmode="decimal" aria-label="Qty ${escapeHtml(row.uom_fisik)}">
-                    <small>dari ${formatNumber(plan)} ${escapeHtml(row.uom_fisik)}</small>
+                    <input type="number" class="picking-qty-input" min="0" max="${maxQty(row)}" step="any" inputmode="decimal" aria-label="Qty ${escapeHtml(row.uom_fisik)}">
+                    ${maxQty(row) > plan ? '' : `<small>dari ${formatNumber(plan)} ${escapeHtml(row.uom_fisik)}</small>`}
                     <small class="picking-sap"></small>
                 </td>
                 <td><button type="button" class="btn-replace btn-sm" data-icon="swap">Ganti</button></td>
@@ -380,19 +405,40 @@ function materialTablesHtml(rows, rowHtml, totalHtml){
         </section>`).join('');
 }
 
-// Total permintaan satu material dalam satuan yang diminta (Sak / KG). Setelah ada yang di-Submit,
-// ditambah yang sudah dikirim dan sisanya. Sisa = diminta - dikirim, jadi stok yang kurang dan qty
-// yang diambil kurang dari rencana ikut terhitung. Kelebihan karena pembulatan ke unit utuh = sisa 0.
-function requestTotalHtml(item, picked){
+// Hitungan satu material dalam satuan yang diminta (Sak / KG).
+// picked = pallet yang sudah di-Submit, open = [{ row, qty }] yang akan diambil.
+// diff = dikirim + akan diambil - diminta: negatif = kurang, positif = lebih. Diminta dalam UoM SAP,
+// lebih di bawah satu unit utuh hanya pembulatan, jadi dianggap 0 (sama dengan findDifferences).
+function requestTotal(item, picked, open){
+    const isSap = item.request_unit === 'sap';
+    const taken = picked.filter(row => row.item_code === item.item_code);
+    const next = open.filter(({ row }) => row.item_code === item.item_code);
+
+    const sent = taken.reduce((sum, row) => sum + Number(isSap ? row.qty_sap : row.qty_taken), 0);
+    const planned = next.reduce((sum, { row, qty }) => sum + (!(qty > 0) ? 0
+        : isSap ? sapOfPallet(qty, row.stock_qty, row.stock_sap, row.conversion_factor) : qty), 0);
+
+    const requested = Number(item.qty_requested);
+    let diff = Number((sent + planned - requested).toFixed(3));
+    const factors = [...taken, ...next.map(({ row }) => row)].map(row => Number(row.conversion_factor)).filter(f => f > 0);
+    if (isSap && diff > 0 && diff < Math.min(...factors) - 0.0005) diff = 0;
+
+    return { sent, rest: Math.max(0, Number((requested - sent).toFixed(3))), diff };
+}
+
+// Di sebelah nama material. Dikirim & Sisa baru tampil setelah ada yang di-Submit. Kurang / Lebih
+// langsung tampil sejak pallet diganti, supaya operator tahu sebelum Submit.
+function requestTotalHtml(item, picked, open){
     if (!item) return '';
-    const column = item.request_unit === 'sap' ? 'qty_sap' : 'qty_taken';
-    const sent = picked.filter(row => row.item_code === item.item_code).reduce((sum, row) => sum + Number(row[column]), 0);
-    const rest = Math.max(0, Number(item.qty_requested) - sent);
+    const { sent, rest, diff } = requestTotal(item, picked, open);
     const qtyHtml = (qty) => `<b>${formatNumber(qty)} ${escapeHtml(item.uom)}</b>`;
 
-    return `<div class="picking-total"><span>Diminta ${qtyHtml(item.qty_requested)}</span>${sent > 0 ? `
-        <span class="is-sent">Dikirim ${qtyHtml(sent)}</span>
-        <span class="is-rest">Sisa ${qtyHtml(rest)}</span>` : ''}</div>`;
+    return `<div class="picking-total"><span>Diminta ${qtyHtml(item.qty_requested)}</span>
+        ${sent > 0 ? `<span class="is-sent">Dikirim ${qtyHtml(sent)}</span><span class="is-rest">Sisa ${qtyHtml(rest)}</span>` : ''}
+        ${diff > 0 ? `<span class="is-over">Lebih ${qtyHtml(diff)}</span>` : ''}
+        ${diff < 0 ? `<span class="is-over">Kurang ${qtyHtml(-diff)}</span>
+            <button type="button" class="btn-add-pallet btn-sm btn-soft" data-icon="plus" data-item="${escapeHtml(item.item_code)}">Tambah pallet</button>` : ''}
+    </div>`;
 }
 
 function showOpenDetail(data, takenBy){
@@ -401,11 +447,6 @@ function showOpenDetail(data, takenBy){
     const rows = openRows.filter(p => !Number(p.needs_pallet));
     const picked = data.pallets.filter(p => p.status === 'PICKED');
 
-    // Total tampil sekali per material: di tabel yang belum diambil, atau di "Sudah diambil" kalau
-    // semua palletnya sudah diambil.
-    const totalHtml = (itemCode) => requestTotalHtml(data.items.find(i => i.item_code === itemCode), picked);
-    const pickedTotalHtml = (itemCode) => openRows.some(row => row.item_code === itemCode) ? '' : totalHtml(itemCode);
-
     // Isian operator per baris. Disimpan ke server setiap berubah (saveRow).
     const state = new Map(rows.map(row => [Number(row.id), {
         row,
@@ -413,6 +454,14 @@ function showOpenDetail(data, takenBy){
         qty: row.qty_pick !== null ? parseFloat(row.qty_pick) : parseFloat(row.qty_plan),
         reason: row.qty_reason ?? '',
     }]));
+
+    // Total tampil sekali per material: di tabel yang belum diambil, atau di "Sudah diambil" kalau
+    // semua palletnya sudah diambil.
+    // Baris sisa yang belum punya pallet (tidak ada di state) dihitung sebesar sisanya.
+    const itemOf = (itemCode) => data.items.find(i => i.item_code === itemCode);
+    const planned = () => openRows.map(row => ({ row, qty: state.has(Number(row.id)) ? state.get(Number(row.id)).qty : Number(row.qty_plan) }));
+    const totalHtml = (itemCode) => requestTotalHtml(itemOf(itemCode), picked, planned());
+    const pickedTotalHtml = (itemCode) => openRows.some(row => row.item_code === itemCode) ? '' : totalHtml(itemCode);
 
     const box = openPopup(`
         ${detailHeadHtml(data)}
@@ -437,6 +486,8 @@ function showOpenDetail(data, takenBy){
     const submitButton = box.querySelector('.btn-submit-list');
     takenInput.value = takenBy;
 
+    const shownTotals = new Map(); // item_code -> HTML total yang sedang tampil
+
     // Isian elemen -> tampilan (centang, qty, alasan yang hanya tampil kalau qty kurang).
     const paintRow = (el) => {
         const item = state.get(Number(el.dataset.id));
@@ -451,6 +502,15 @@ function showOpenDetail(data, takenBy){
         el.querySelector('.picking-sap').textContent = item.qty > 0
             ? `= ${formatQtySap(sapOfPallet(item.qty, row.stock_qty, row.stock_sap, row.conversion_factor))} ${row.uom_sap}` : '';
         el.querySelector('.picking-qty-input').classList.toggle('is-invalid', qtyProblem(item) !== null);
+        // Qty diubah -> "Kurang / Lebih X" di judul material ikut berubah. Hanya digambar ulang kalau
+        // isinya beda: 'change' terjadi saat tombol Tambah pallet ditekan, dan tombol yang diganti
+        // di tengah klik tidak menerima kliknya.
+        const total = el.closest('.picking-group').querySelector('.picking-total');
+        const html = totalHtml(row.item_code);
+        if (total && shownTotals.get(row.item_code) !== html) {
+            total.outerHTML = html;
+            shownTotals.set(row.item_code, html);
+        }
     };
     const paintFooter = () => {
         const count = [...state.values()].filter(item => item.checked).length;
@@ -524,6 +584,13 @@ function showOpenDetail(data, takenBy){
             await queue; // isian baris lain tersimpan dulu, popup ini akan digambar ulang
             openReplace(list, row, takenInput.value);
         }
+        else if (button.matches('.btn-add-pallet')) {
+            const item = itemOf(button.dataset.item);
+            const { diff } = requestTotal(item, picked, planned());
+            button.disabled = true;
+            await queue; // server menghitung kekurangan dari isian yang tersimpan
+            openAddPallet(list, item, -diff, takenInput.value);
+        }
         else if (button.matches('.btn-submit-list')) submit();
     });
 
@@ -540,11 +607,17 @@ function showOpenDetail(data, takenBy){
             }
         }
 
-        // Qty kurang: ditanya per pallet, karena jawabannya bisa berbeda. Batal = tidak ada yang di-Submit.
+        // Qty kurang dan total materialnya memang masih kurang (belum ditutup pallet tambahan): ditanya
+        // per pallet, karena jawabannya bisa berbeda. Batal = tidak ada yang di-Submit.
+        const shortage = new Map(data.items.map(item => [item.item_code, -requestTotal(item, picked, planned()).diff]));
         const restOpen = new Set(); // id baris yang sisanya akan diambil dari pallet lain
         submitButton.disabled = true;
         for (const { row, qty } of checked) {
-            const rest = Number((Number(row.qty_plan) - qty).toFixed(3));
+            const short = shortage.get(row.item_code);
+            const isSap = itemOf(row.item_code).request_unit === 'sap';
+            const factor = Number(row.conversion_factor);
+            const shortUnits = isSap ? Math.ceil(Number((short / factor).toFixed(3))) : short;
+            const rest = Number(Math.min(Number(row.qty_plan) - qty, shortUnits).toFixed(3));
             if (rest <= 0) continue;
             const answer = await confirmDialog({
                 title: `Sisa ${formatNumber(rest)} ${row.uom_fisik} diambil dari pallet lain?`,
@@ -558,7 +631,10 @@ function showOpenDetail(data, takenBy){
                 submitButton.disabled = false;
                 return;
             }
-            if (answer) restOpen.add(row.id);
+            if (answer) {
+                restOpen.add(row.id);
+                shortage.set(row.item_code, Number((short - rest * (isSap ? factor : 1)).toFixed(3)));
+            }
         }
 
         try {
@@ -590,24 +666,26 @@ function showOpenDetail(data, takenBy){
 // Pesan kalau qty satu baris belum benar, atau null. (Alasan qty kurang dicek terpisah saat Submit.)
 function qtyProblem({ qty, row }){
     if (!(qty > 0)) return 'qty harus lebih dari 0';
-    if (qty > Number(row.qty_plan)) return `qty melebihi yang diminta (${formatNumber(row.qty_plan)})`;
+    if (!row.replace_reason && qty > Number(row.qty_plan)) return `qty melebihi yang diminta (${formatNumber(row.qty_plan)})`;
     if (qty > Number(row.stock_qty)) return `qty melebihi isi pallet (${formatNumber(row.stock_qty)})`;
     return null;
 }
 
 async function closeList({ list, pallets }){
     const rest = pallets.filter(p => p.status === 'OPEN').length;
-    const ok = await confirmDialog({
+    const reason = await confirmDialog({
         title: `Tutup ${list.list_code}?`,
         message: `${rest} pallet yang belum diambil dibatalkan dan bisa dipakai daftar lain. Daftar yang ditutup tidak bisa dibuka lagi.`,
+        inputLabel: 'Alasan (wajib)',
+        inputMax: 150,
         confirmText: 'Tutup daftar',
         icon: 'x',
         danger: true,
     });
-    if (!ok) return;
+    if (!reason) return;
 
     try {
-        await api('close', { body: { list_id: list.id } });
+        await api('close', { body: { list_id: list.id, reason } });
         toast(`${list.list_code} ditutup`, 'success');
         closePopup();
     } catch (err) {
@@ -620,33 +698,70 @@ async function closeList({ list, pallets }){
 
 // ---- Ganti pallet ----
 
-async function openReplace(list, row, takenBy){
+function openReplace(list, row, takenBy){
+    const waiting = Number(row.needs_pallet) === 1; // sisa qty, belum punya pallet
+    const sap = sapOfPallet(Number(row.qty_plan), row.stock_qty, row.stock_sap, row.conversion_factor);
+
+    return openPalletPicker(list, takenBy, {
+        params: { row: row.id },
+        title: waiting ? 'Pilih pallet untuk sisa' : `Ganti pallet ${row.pallet_number}`,
+        hint: `${row.description} (${row.item_code}) · ${row.bin} · exp ${row.exp_date} · perlu ${formatNumber(row.qty_plan)} ${row.uom_fisik} (${formatQtySap(sap)} ${row.uom_sap})`,
+        subtitle: 'Pallet pengganti',
+        withReason: true,
+        reason: waiting ? `Sisa dari pallet ${row.pallet_number}` : '',
+        buttonText: 'Ganti',
+        icon: 'swap',
+        action: 'replace',
+        body: { row_id: row.id },
+        done: (pallet) => `Diganti ke pallet ${pallet.pallet_number}, ${pallet.bin}`,
+    });
+}
+
+// Pallet tambahan untuk material yang totalnya kurang. Qty-nya dihitung server = kekurangannya.
+function openAddPallet(list, item, shortage, takenBy){
+    return openPalletPicker(list, takenBy, {
+        params: { item: item.item_code },
+        title: 'Tambah pallet',
+        hint: `${item.description} (${item.item_code}) · kurang ${formatNumber(shortage)} ${item.uom}`,
+        subtitle: 'Pilih pallet',
+        withReason: false,
+        reason: '',
+        buttonText: 'Tambah',
+        icon: 'plus',
+        action: 'add',
+        body: { item_code: item.item_code },
+        done: (pallet) => `Pallet ${pallet.pallet_number}, ${pallet.bin} ditambahkan`,
+    });
+}
+
+// Popup pilih satu pallet, dipakai Ganti (dengan alasan) dan Tambah pallet (tanpa alasan).
+async function openPalletPicker(list, takenBy, options){
     const back = () => openDetail(list.id, takenBy);
     const myRequest = ++detailRequest;
 
     let data;
     try {
-        data = await api('candidates', { params: { id: list.id, row: row.id } });
+        data = await api('candidates', { params: { id: list.id, ...options.params } });
     } catch (err) {
-        toast('Gagal memuat pallet pengganti: ' + err.message, 'error');
+        toast('Gagal memuat pallet: ' + err.message, 'error');
         back();
         return;
     }
     if (myRequest !== detailRequest || !q('#picking-list')) return;
 
     const pallets = data.data;
-    const waiting = Number(row.needs_pallet) === 1; // sisa qty, belum punya pallet
     const box = openPopup(`
-        <h3>${waiting ? 'Pilih pallet untuk sisa' : `Ganti pallet ${escapeHtml(row.pallet_number)}`}</h3>
-        <p class="hint">${escapeHtml(row.description)} (${escapeHtml(row.item_code)}) · ${escapeHtml(row.bin)} · exp ${escapeHtml(row.exp_date)} · perlu ${formatNumber(row.qty_plan)} ${escapeHtml(row.uom_fisik)} (${formatQtySap(row.qty_sap)} ${escapeHtml(row.uom_sap)})</p>
+        <h3>${escapeHtml(options.title)}</h3>
+        <p class="hint">${escapeHtml(options.hint)}</p>
+        ${options.withReason ? `
         <div class="field">
             <label for="replace-reason">Alasan (wajib)</label>
             <div class="picking-quick">
                 ${QUICK_REASONS.map(text => `<button type="button" class="btn-reason btn-sm btn-soft" data-reason="${escapeHtml(text)}">${escapeHtml(text)}</button>`).join('')}
             </div>
             <input type="text" id="replace-reason" maxlength="150" placeholder="Pilih di atas atau ketik alasan">
-        </div>
-        <h3 class="picking-subtitle">Pallet pengganti</h3>
+        </div>` : ''}
+        <h3 class="picking-subtitle">${escapeHtml(options.subtitle)}</h3>
         <div class="picking-items">
             ${pallets.length === 0 ? '<p class="muted">Tidak ada pallet lain untuk item ini.</p>' : pallets.map((p, index) => `
                 <label class="picking-item picking-option${p.picking_list ? ' is-disabled' : ''}">
@@ -664,7 +779,7 @@ async function openReplace(list, row, takenBy){
         </div>
         <div class="popup-footer">
             <div class="form-actions">
-                <button type="button" class="btn-save-replace btn-primary" data-icon="swap">Ganti</button>
+                <button type="button" class="btn-save-replace btn-primary" data-icon="${options.icon}">${escapeHtml(options.buttonText)}</button>
                 <button type="button" class="btn-back" data-icon="x">Batal</button>
             </div>
         </div>
@@ -672,7 +787,7 @@ async function openReplace(list, row, takenBy){
     box.classList.add('picking-popup');
 
     const reasonInput = box.querySelector('#replace-reason');
-    if (waiting) reasonInput.value = `Sisa dari pallet ${row.pallet_number}`;
+    if (reasonInput) reasonInput.value = options.reason;
 
     box.addEventListener('click', async (e) => {
         const button = e.target.closest('button');
@@ -681,25 +796,25 @@ async function openReplace(list, row, takenBy){
         if (button.matches('.btn-reason')) reasonInput.value = button.dataset.reason;
         else if (button.matches('.btn-back')) back();
         else if (button.matches('.btn-save-replace')) {
-            const reason = reasonInput.value.trim();
+            const reason = reasonInput?.value.trim();
             const selected = box.querySelector('input[name="replacement"]:checked');
-            if (!reason) {
+            if (options.withReason && !reason) {
                 toast('Isi alasan penggantian dulu', 'warning');
                 reasonInput.focus();
                 return;
             }
             if (!selected) {
-                toast('Pilih pallet pengganti dulu', 'warning');
+                toast('Pilih pallet dulu', 'warning');
                 return;
             }
 
             const pallet = pallets[Number(selected.value)];
             button.disabled = true;
             try {
-                await api('replace', { body: {
-                    list_id: list.id, row_id: row.id, exp_date: pallet.exp_date, pallet_number: pallet.pallet_number, reason,
+                await api(options.action, { body: {
+                    list_id: list.id, ...options.body, exp_date: pallet.exp_date, pallet_number: pallet.pallet_number, reason,
                 } });
-                toast(`Diganti ke pallet ${pallet.pallet_number}, ${pallet.bin}`, 'success');
+                toast(options.done(pallet), 'success');
                 if (box.isConnected) back();
             } catch (err) {
                 toast('Gagal: ' + err.message, 'error');
@@ -719,7 +834,7 @@ function showDoneDetail(data){
     const box = openPopup(`
         ${detailHeadHtml(data)}
         <p class="table-info">${list.status === 'CLOSED' ? 'Ditutup' : 'Selesai'} ${formatDateTime(list.finished_at)} oleh ${escapeHtml(list.finished_by_name)}</p>
-        ${data.missing.length > 0 ? `<div class="callout mb"><b>Dikirim kurang dari permintaan</b>${data.missing.map(item => `<div>${missingHtml([item])}</div>`).join('')}</div>` : ''}
+        ${data.differences.length > 0 ? `<div class="callout mb"><b>Dikirim tidak sama dengan permintaan</b>${data.differences.map(item => `<div>${differencesHtml([item])}</div>`).join('')}</div>` : ''}
         <div class="table-wrap">
             <table>
                 <thead>
@@ -732,15 +847,15 @@ function showDoneDetail(data){
                     ${pallets.map(p => {
                         const taken = p.status === 'PICKED';
                         const reasons = [
-                            p.replace_reason ? `Ganti: ${p.replace_reason}` : '',
+                            isExtra(p) ? '' : p.replace_reason ? `Ganti: ${p.replace_reason}` : '',
                             taken && p.qty_reason ? `Qty: ${p.qty_reason}` : '',
                         ].filter(Boolean);
                         return `
                         <tr>
                             <td class="wrap"><b>${escapeHtml(p.description)}</b><br><small class="muted">${escapeHtml(p.item_code)}</small></td>
-                            <td>${placeHtml(p.suggested_bin, p.suggested_pallet, p.suggested_exp, p.suggested_batch, p.suggested_supplier)}</td>
+                            <td>${isExtra(p) ? EXTRA_MARK : placeHtml(p.suggested_bin, p.suggested_pallet, p.suggested_exp, p.suggested_batch, p.suggested_supplier)}</td>
                             <td>${!taken ? '<span class="badge">Dibatalkan</span>'
-                                : isReplaced(p) ? placeHtml(p.bin, p.pallet_number, p.exp_date, p.batch, p.supplier)
+                                : isReplaced(p) || isExtra(p) ? placeHtml(p.bin, p.pallet_number, p.exp_date, p.batch, p.supplier)
                                 : p.bin !== p.suggested_bin ? `Sesuai saran, di <b>${escapeHtml(p.bin)}</b>` : 'Sesuai saran'}${taken && Number(p.is_expired) ? `<br>${expiredBadge(p)}` : ''}</td>
                             <td class="num">${taken ? formatNumber(p.qty_taken) : 0} / ${formatNumber(p.qty_plan)} ${escapeHtml(p.uom_fisik)}${taken ? `<br><small class="muted">${formatQtySap(p.qty_sap)} ${escapeHtml(p.uom_sap)}</small>` : ''}</td>
                             <td>${taken ? escapeHtml(p.picked_by_name) : ''}${p.taken_by ? `<br><small class="muted">Diambil ${escapeHtml(p.taken_by)}</small>` : ''}</td>

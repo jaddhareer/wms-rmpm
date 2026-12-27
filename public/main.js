@@ -16,6 +16,7 @@ import { confirmDialog } from "./utilities/popups.js";
 import { refreshPickingCount, renderPickingCount } from "./utilities/pickingCount.js";
 import { initScanButtons } from "./utilities/scanner.js";
 import { initBinPickerButtons } from "./utilities/binPicker.js";
+import { syncPush, togglePush, disablePush } from "./utilities/push.js";
 import { refreshStaleCss } from "./utilities/freshCss.js";
 
 refreshStaleCss(); // tab yang dipulihkan browser bisa memakai CSS lama dari cache
@@ -57,6 +58,7 @@ function renderNavbar(){
                         <span id="nav-user-role"></span>
                     </span>
                 </div>
+                <button type="button" id="btn-push" data-icon="bell" hidden></button>
                 <button type="button" id="btn-password" data-icon="key">Ganti Password</button>
                 <button type="button" id="btn-logout" class="btn-logout" data-icon="logout">Logout</button>
             </div>
@@ -86,6 +88,7 @@ function renderNavbar(){
         if (e.key === 'Escape') setNavOpen(false);
     });
 
+    nav.querySelector('#btn-push').addEventListener('click', togglePush);
     nav.querySelector('#btn-password').addEventListener('click', showChangePasswordPopup);
     nav.querySelector('#btn-logout').addEventListener('click', handleLogout);
 
@@ -139,6 +142,7 @@ function renderUserInfo(user){
 function handleUserChange(user){
     renderMenu();
     renderUserInfo(user);
+    syncPush(); // tombol & pendaftaran notifikasi mengikuti user yang sekarang
 }
 
 async function handleLogout(){
@@ -151,6 +155,9 @@ async function handleLogout(){
         danger: true,
     });
     if (!ok) return;
+
+    // Perangkat yang sudah logout tidak menerima notifikasi lagi. Gagal pun logout tetap jalan.
+    await disablePush({ tellServer: false }).catch(() => {});
 
     try {
         await logout();
@@ -275,7 +282,7 @@ function renderPage(page, params = {}){
     } else if(page === 'pickinglist'){
         pickinglist(params);
     } else if(page === 'transactions'){
-        transactions();
+        transactions(params);
     } else if(page === 'stock'){
         stock();
     } else if(page === 'material'){
@@ -286,6 +293,20 @@ function renderPage(page, params = {}){
         setContent(`<div class="card"><h2>Halaman tidak ditemukan</h2></div>`)
     }
 }
+
+// Klik notifikasi saat aplikasi sudah terbuka (pesan dari sw.js): pindah ke halamannya tanpa
+// memuat ulang halaman, jadi daftar yang belum di-Submit tidak hilang.
+let appReady = false;
+
+navigator.serviceWorker?.addEventListener('message', (e) => {
+    if (e.data?.type !== 'open-page') return;
+    const { page, params } = e.data;
+
+    if (appReady) navigateTo(page, params);
+    // Masih di layar login: cukup ganti URL, initRouter() membacanya setelah login.
+    else location.hash = `#${page}?` + new URLSearchParams(params);
+});
+navigator.serviceWorker?.startMessages();
 
 async function initApp(){
     // Tanya server dulu: apakah browser ini masih punya sesi login?
@@ -326,6 +347,7 @@ async function initApp(){
     // Halaman awal diambil dari URL, jadi setelah login operator langsung ke halaman
     // yang tadi dibuka (mis. #retur?code=...).
     initRouter(renderPage);
+    appReady = true;
 }
 
 initApp();

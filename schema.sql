@@ -143,7 +143,7 @@ CREATE TABLE picking_lists (
     list_code     VARCHAR(20)  NOT NULL,          -- mis. RMPMPL26120001
     destination   VARCHAR(100) NOT NULL,          -- sama dengan tujuan OUTBOUND (library/outbound.php)
     delivery_date DATE         NOT NULL,          -- tanggal pengiriman, tanpa jam
-    note          VARCHAR(150) NULL,
+    note          VARCHAR(400) NULL,  -- catatan (maks 150) + "; Ditutup karena: alasan"
     status        ENUM('OPEN','DONE','CLOSED') NOT NULL DEFAULT 'OPEN',
     created_by    INT UNSIGNED NOT NULL,
     created_at    TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP,
@@ -209,4 +209,30 @@ CREATE TABLE picking_list_pallets (
     CONSTRAINT fk_picking_pallet_list FOREIGN KEY (picking_list_id) REFERENCES picking_lists(id),
     CONSTRAINT fk_picking_pallet_item FOREIGN KEY (item_code) REFERENCES material_master(item_code),
     CONSTRAINT fk_picking_pallet_user FOREIGN KEY (picked_by) REFERENCES users(id)
+) ENGINE=InnoDB;
+
+
+-- Notifikasi transaksi (Web Push). Sama dengan push_notification.sql, ubah keduanya.
+-- Kunci identitas server (VAPID). Satu baris (id = 1), dibuat otomatis saat pertama dipakai.
+-- RAHASIA: private_key jangan pernah dikirim ke browser. Kalau baris ini hilang, kunci baru dibuat
+-- dan setiap perangkat mendaftar ulang sendiri saat aplikasinya dibuka.
+CREATE TABLE IF NOT EXISTS push_keys (
+    id          TINYINT UNSIGNED PRIMARY KEY,
+    public_key  VARCHAR(100) NOT NULL,
+    private_key TEXT         NOT NULL
+) ENGINE=InnoDB;
+
+-- Satu baris = satu browser/HP yang mengaktifkan notifikasi. Bukan ledger: baris dihapus saat
+-- notifikasi dimatikan, logout, atau layanan push memberi tahu perangkatnya sudah tidak ada.
+CREATE TABLE IF NOT EXISTS push_subscriptions (
+    id            INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+    user_id       INT UNSIGNED  NOT NULL,
+    endpoint      VARCHAR(1000) NOT NULL,          -- alamat perangkat di layanan push (Google/Apple/Mozilla/Microsoft)
+    endpoint_hash CHAR(64)      NOT NULL,          -- sha256(endpoint), karena endpoint terlalu panjang untuk UNIQUE
+    p256dh        VARCHAR(100)  NOT NULL,          -- kunci publik perangkat, untuk mengenkripsi isi notifikasi
+    auth          VARCHAR(50)   NOT NULL,
+    created_at    TIMESTAMP     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+
+    UNIQUE KEY uq_push_endpoint (endpoint_hash),
+    CONSTRAINT fk_push_user FOREIGN KEY (user_id) REFERENCES users(id)
 ) ENGINE=InnoDB;

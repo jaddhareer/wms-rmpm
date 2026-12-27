@@ -51,6 +51,7 @@ try {
     }
 
     $conn->commit();
+    notifyTransaction($conn, $transactionCode, $userId);
 
     jsonResponse(['success' => true, 'transaction_code' => $transactionCode]);
 

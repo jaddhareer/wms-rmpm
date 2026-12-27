@@ -47,7 +47,10 @@ export function closePopup(){
 // dismissText: tombol ketiga, untuk pertanyaan yang jawaban "tidak"-nya juga menjalankan sesuatu
 // (mis. sisa qty picking list). Hasilnya jadi true / false / null; null = tidak jadi, termasuk
 // Esc dan klik di luar kotak, supaya salah sentuh tidak dianggap "tidak".
-export function confirmDialog({ title, message = '', confirmText = 'OK', cancelText = 'Batal', dismissText = '', icon = 'alert-triangle', danger = false }){
+//
+// inputLabel: tambah satu isian wajib (mis. alasan menutup picking list). Hasilnya teks isian itu,
+// atau false kalau batal. Selama kosong, dialog tidak bisa dikonfirmasi.
+export function confirmDialog({ title, message = '', confirmText = 'OK', cancelText = 'Batal', dismissText = '', inputLabel = '', inputMax = 150, icon = 'alert-triangle', danger = false }){
     const previousFocus = document.activeElement;
 
     const overlay = document.createElement('div');
@@ -58,6 +61,11 @@ export function confirmDialog({ title, message = '', confirmText = 'OK', cancelT
             <span class="dialog-icon" data-icon="${icon}" aria-hidden="true"></span>
             <h3 id="dialog-title"></h3>
             <p id="dialog-message"></p>
+            ${inputLabel ? `
+            <div class="field dialog-field">
+                <label for="dialog-input"></label>
+                <input type="text" id="dialog-input" maxlength="${Number(inputMax)}" autocomplete="off">
+            </div>` : ''}
             <div class="dialog-actions">
                 <button type="button" class="dialog-cancel" data-icon="x"></button>
                 <button type="button" class="dialog-confirm ${danger ? 'btn-danger-solid' : 'btn-primary'}" data-icon="${icon}"></button>
@@ -75,8 +83,11 @@ export function confirmDialog({ title, message = '', confirmText = 'OK', cancelT
     cancelButton.textContent = cancelText;
     confirmButton.textContent = confirmText;
 
+    const input = overlay.querySelector('#dialog-input');
+    if (input) overlay.querySelector('.dialog-field label').textContent = inputLabel;
+
     document.body.appendChild(overlay);
-    (danger ? cancelButton : confirmButton).focus();
+    (input ?? (danger ? cancelButton : confirmButton)).focus();
 
     return new Promise(resolve => {
         const close = (result) => {
@@ -93,7 +104,15 @@ export function confirmDialog({ title, message = '', confirmText = 'OK', cancelT
         }
 
         cancelButton.addEventListener('click', () => close(false));
-        confirmButton.addEventListener('click', () => close(true));
+        const confirm = () => {
+            if (!input) return close(true);
+            const text = input.value.trim();
+            if (text) return close(text);
+            input.classList.add('is-invalid'); // wajib diisi: dialog tetap terbuka
+            input.focus();
+        };
+        confirmButton.addEventListener('click', confirm);
+        input?.addEventListener('input', () => input.classList.remove('is-invalid'));
 
         // Klik area gelap di luar kotak = batal.
         overlay.addEventListener('click', (e) => {
@@ -104,10 +123,13 @@ export function confirmDialog({ title, message = '', confirmText = 'OK', cancelT
             if (e.key === 'Escape') {
                 e.stopPropagation();
                 close(dismissed);
+            } else if (e.key === 'Enter' && e.target === input) {
+                e.preventDefault();
+                confirm();
             } else if (e.key === 'Tab') {
                 // Fokus tetap berputar di tombol dialog, tidak lari ke halaman di belakangnya.
                 e.preventDefault();
-                const buttons = [cancelButton, confirmButton, dismissButton].filter(Boolean);
+                const buttons = [input, cancelButton, confirmButton, dismissButton].filter(Boolean);
                 const step = e.shiftKey ? buttons.length - 1 : 1;
                 buttons[(buttons.indexOf(document.activeElement) + step) % buttons.length].focus();
             }

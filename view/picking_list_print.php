@@ -135,7 +135,7 @@
                     <td class="num"><?= e($p['pallet_number']) ?></td>
                     <td class="nowrap"><?= e($p['batch']) ?></td>
                     <td class="nowrap"><?= e($p['exp_date']) ?><?php if ($p['is_expired']): ?><br><span class="expired">LEWAT EXP</span><?php endif; ?></td>
-                    <td class="num"><?= formatNumber($p['status'] === 'PICKED' ? $p['qty_taken'] : $p['qty_plan']) ?> <?= e($p['uom_fisik']) ?></td>
+                    <td class="num"><?= formatNumber($p['status'] === 'PICKED' ? $p['qty_taken'] : $p['qty_target']) ?> <?= e($p['uom_fisik']) ?></td>
                     <td class="num"><?= formatQtySap($p['qty_sap']) ?> <?= e($p['uom_sap']) ?></td>
                     <td class="nowrap"><?= e($statusLabels[$p['status']]) ?></td>
                 </tr>

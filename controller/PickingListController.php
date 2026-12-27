@@ -9,6 +9,8 @@
 //     GET  ?action=candidates&id=1&row=2 -> pallet pengganti untuk satu baris (item sama, urut exp)
 //     POST ?action=check    { list_id, row_id, checked, qty, qty_reason }        simpan centang (stok belum berubah)
 //     POST ?action=replace  { list_id, row_id, exp_date, pallet_number, reason } ganti pallet
+//     GET  ?action=candidates&id=1&item=300012196 -> pallet yang bisa ditambahkan untuk satu material
+//     POST ?action=add      { list_id, item_code, exp_date, pallet_number }      pallet tambahan, qty = kekurangannya
 //     POST ?action=submit   { list_id, taken_by, rows: [{ row_id, exp_date, pallet_number, qty, qty_reason, rest_open }] }
 //          rest_open = true (hanya kalau qty kurang): sisanya tetap OPEN sebagai baris baru, palletnya dipilih lewat Ganti
 //
@@ -17,7 +19,7 @@
 //          unit = 'fisik' (mis. Sak) atau 'sap' (mis. KG): satuan qty yang diminta
 //          allow_expired = true: pallet lewat exp item ini ikut disarankan
 //     POST ?action=create   { destination, delivery_date, note, items, skip }
-//     POST ?action=close    { list_id }
+//     POST ?action=close    { list_id, reason }   alasan wajib, ditambahkan ke note
 //     GET  ?action=finished&page=1       -> daftar yang selesai / ditutup
 //
 // Submit = satu dokumen OUTBOUND biasa di ledger (library/outbound.php), jadi Histori dan Retur
@@ -32,6 +34,8 @@ const PICKING_NOTE_MAX     = 150;
 const PICKING_TAKEN_BY_MAX = 60;
 const PICKING_REASON_MAX   = 150;
 const PICKING_PER_PAGE     = 20;
+// Isi replace_reason untuk pallet tambahan (bukan saran sistem). Sama dengan EXTRA_MARK di pickinglist.js.
+const PICKING_EXTRA_MARK   = 'Pallet tambahan';
 
 class PickingListController {
     private $conn;
@@ -69,9 +73,9 @@ class PickingListController {
         $page       = min(max(1, (int) ($_GET['page'] ?? 1)), $totalPages);
 
         $lists   = $this->picking->findFinished(PICKING_PER_PAGE, ($page - 1) * PICKING_PER_PAGE);
-        $missing = $this->picking->findMissing(array_column($lists, 'id'));
+        $differences = $this->picking->findDifferences(array_column($lists, 'id'));
         foreach ($lists as &$list) {
-            $list['missing'] = $missing[$list['id']] ?? [];
+            $list['differences'] = $differences[$list['id']] ?? [];
         }
         unset($list);
 
@@ -101,29 +105,35 @@ class PickingListController {
             'items'   => $this->picking->findItems((int) $list['id']),
             'pallets' => $this->picking->findPallets((int) $list['id']),
             // Selama OPEN belum bisa disebut kurang: masih ada yang akan diambil.
-            'missing' => $list['status'] !== 'OPEN' ? ($this->picking->findMissing([$list['id']])[$list['id']] ?? []) : [],
+            'differences' => $list['status'] !== 'OPEN' ? ($this->picking->findDifferences([$list['id']])[$list['id']] ?? []) : [],
         ]);
     }
 
     // Pallet pengganti: item sama, masih ada stoknya, urut exp terdekat. Pallet yang sudah masuk
     // picking list (daftar ini atau daftar lain) ikut dikirim dengan kode daftarnya, tapi tidak bisa dipilih.
+    // Dengan ?item= (tambah pallet) tidak ada pallet yang sedang diganti.
     public function candidates(): void {
-        $listId = (int) ($_GET['id'] ?? 0);
-        $rowId  = (int) ($_GET['row'] ?? 0);
+        $listId   = (int) ($_GET['id'] ?? 0);
+        $rowId    = (int) ($_GET['row'] ?? 0);
+        $itemCode = sanitize($_GET['item'] ?? '');
+        $current  = null;
 
-        $row = null;
-        foreach ($this->picking->findPallets($listId) as $pallet) {
-            if ((int) $pallet['id'] === $rowId) $row = $pallet;
-        }
-        if (!$row || $row['status'] !== 'OPEN') {
-            throw new Exception('Baris ini sudah tidak bisa diganti');
+        if ($itemCode === '') {
+            $row = null;
+            foreach ($this->picking->findPallets($listId) as $pallet) {
+                if ((int) $pallet['id'] === $rowId) $row = $pallet;
+            }
+            if (!$row || $row['status'] !== 'OPEN') {
+                throw new Exception('Baris ini sudah tidak bisa diganti');
+            }
+            $itemCode = $row['item_code'];
+            $current  = palletKey($itemCode, $row['exp_date'], $row['pallet_number']);
         }
 
-        $current  = palletKey($row['item_code'], $row['exp_date'], $row['pallet_number']);
         $reserved = $this->picking->reservedMap();
         $result   = [];
 
-        foreach ($this->stock->getStockByItemCode($row['item_code']) as $pallet) {
+        foreach ($this->stock->getStockByItemCode($itemCode) as $pallet) {
             $key = palletKey($pallet['item_code'], $pallet['exp_date'], $pallet['pallet_number']);
             if ($key === $current) continue;
             $pallet['picking_list'] = $reserved[$key] ?? null;
@@ -193,6 +203,7 @@ class PickingListController {
         }
 
         $this->conn->commit();
+        notifyPickingList($this->conn, $listId, $this->userId);
 
         jsonResponse(['success' => true, 'id' => $listId, 'list_code' => $code]);
     }
@@ -200,10 +211,18 @@ class PickingListController {
     // Tutup daftar: sisa yang belum diambil dibatalkan, palletnya bebas dipakai daftar lain.
     public function close(): void {
         $this->requireManage();
-        $data = readJsonBody();
+        $data   = readJsonBody();
+        $reason = sanitize($data['reason'] ?? '');
+
+        if ($reason === '') {
+            throw new Exception('Alasan menutup daftar wajib diisi');
+        }
+        $this->checkLength($reason, PICKING_REASON_MAX, 'Alasan');
 
         $this->conn->beginTransaction();
         $list = $this->lockOpenList($data);
+        $note = "Ditutup karena: $reason";
+        $this->picking->saveNote((int) $list['id'], $list['note'] ? "{$list['note']}; $note" : $note);
         $this->picking->cancelOpenPallets((int) $list['id']);
         $this->picking->finish((int) $list['id'], 'CLOSED', $this->userId);
         $this->conn->commit();
@@ -224,7 +243,7 @@ class PickingListController {
 
         // Isian boleh belum lengkap di sini (mis. alasan belum diketik). Aturannya dicek saat Submit.
         $qty = is_numeric($data['qty'] ?? null) ? round((float) $data['qty'], 3) : null;
-        if ($qty !== null && ($qty < 0 || $qty > (float) $row['qty_plan'])) {
+        if ($qty !== null && ($qty < 0 || $qty > $this->maxQty($row))) {
             $qty = null;
         }
         $reason = mb_substr(sanitize($data['qty_reason'] ?? ''), 0, PICKING_REASON_MAX);
@@ -260,19 +279,7 @@ class PickingListController {
         }
 
         // item_code selalu dari baris daftar, bukan dari browser: pengganti pasti item yang sama.
-        $this->stock->setItemCode($row['item_code']);
-        $this->stock->setExpDate($expDate);
-        $this->stock->setPalletNumber($palletNumber);
-        $pallet = $this->stock->findPallet();
-
-        if (!$pallet || (float) $pallet['qty_actual'] <= 0) {
-            throw new Exception("Pallet $palletNumber exp $expDate sudah tidak ada stoknya");
-        }
-
-        $usedBy = $this->picking->reservedMap()[palletKey($row['item_code'], $expDate, $palletNumber)] ?? null;
-        if ($usedBy !== null) {
-            throw new Exception("Pallet $palletNumber exp $expDate sudah masuk picking list $usedBy");
-        }
+        $pallet = $this->freePallet($row['item_code'], $expDate, $palletNumber);
 
         // Diganti lebih dari sekali: semua alasan disimpan, supaya alasan pallet pertama tidak hilang.
         $reasons = $row['replace_reason'] ? $row['replace_reason'] . '; ' . $reason : $reason;
@@ -281,21 +288,53 @@ class PickingListController {
         // faktor tiap pallet bisa berbeda (mis. 4 Sak @ 50 KG diganti pallet @ 25 KG = 8 Sak).
         $qtyPlan = (float) $row['qty_plan'];
         if ($this->picking->requestUnit((int) $list['id'], $row['item_code']) === 'sap') {
-            $this->stock->setExpDate($row['exp_date']);
-            $this->stock->setPalletNumber($row['pallet_number']);
-            $old = $this->stock->findPallet();
-            $qtyPlan = $this->unitsForSap($this->sapOf($qtyPlan, $old), (float) $pallet['conversion_factor']);
+            $qtyPlan = $this->unitsForSap($this->sapOf($qtyPlan, $this->palletOf($row)), (float) $pallet['conversion_factor']);
         }
 
         // Isi pengganti kurang dari yang harus diambil: qty mengikuti isinya, alasannya otomatis.
+        // Isi pengganti lebih banyak: terisi seluruh isinya, boleh melebihi permintaan (layar langsung
+        // menampilkan "Lebih X"). qty_plan tetap = yang diminta, jadi menurunkan qty sampai qty_plan
+        // tanpa alasan. Kecuali baris sisa (needs_pallet): yang diperlukan memang hanya sisanya.
         $available = (float) $pallet['qty_actual'];
         $isShort   = $available < $qtyPlan;
 
         $this->picking->replacePallet(
             (int) $row['id'], $expDate, $palletNumber, $qtyPlan, $reasons,
-            $isShort ? $available : null,
+            $isShort || !$row['needs_pallet'] ? $available : null,
             $isShort ? 'Isi pallet pengganti hanya ' . formatNumber($available) : null
         );
+        $this->conn->commit();
+
+        jsonResponse(['success' => true]);
+    }
+
+    // Pallet tambahan: pallet pengganti isinya kurang, jadi totalnya belum memenuhi permintaan.
+    // Qty = kekurangannya, dihitung di sini dari isian yang tersimpan, bukan dari browser.
+    public function add(): void {
+        $data = readJsonBody();
+
+        $itemCode     = sanitize($data['item_code'] ?? '');
+        $expDate      = sanitize($data['exp_date'] ?? '');
+        $palletNumber = (int) ($data['pallet_number'] ?? 0);
+        if (!isValidDate($expDate) || $palletNumber <= 0) {
+            throw new Exception('Pilih pallet dulu');
+        }
+
+        $this->conn->beginTransaction();
+        $list   = $this->lockOpenList($data);
+        $listId = (int) $list['id'];
+        $this->picking->lockStock([$itemCode]);
+
+        $shortage = $this->shortage($listId, $itemCode);
+        if ($shortage <= 0) {
+            throw new Exception('Qty material ini sudah cukup, tidak perlu pallet tambahan');
+        }
+
+        $pallet = $this->freePallet($itemCode, $expDate, $palletNumber);
+        $needed = $this->picking->requestUnit($listId, $itemCode) === 'sap'
+            ? $this->unitsForSap($shortage, (float) $pallet['conversion_factor'])
+            : $shortage;
+        $this->picking->addPallet($listId, $pallet, min($needed, (float) $pallet['qty_actual']), PICKING_EXTRA_MARK);
         $this->conn->commit();
 
         jsonResponse(['success' => true]);
@@ -322,6 +361,7 @@ class PickingListController {
             . ($takenBy !== '' ? ". Diambil oleh: $takenBy" : '')
             . ($list['note'] ? ". {$list['note']}" : '');
 
+        $restRows = []; // [baris, pallet, sisa] yang sisanya diambil dari pallet lain
         foreach ($rows as $input) {
             $row   = $this->lockOpenRow($list, (int) ($input['row_id'] ?? 0));
             $label = "Pallet {$row['pallet_number']} item {$row['item_code']} exp {$row['exp_date']}";
@@ -339,7 +379,8 @@ class PickingListController {
             $plan   = (float) $row['qty_plan'];
             $reason = sanitize($input['qty_reason'] ?? '');
 
-            if ($qty > $plan) {
+            // Pallet pengganti boleh diambil melebihi permintaan; batasnya isi pallet (saveOutboundRow).
+            if ($qty > $plan && !$row['replace_reason']) {
                 throw new Exception("$label: qty melebihi yang diminta (" . formatNumber($plan) . ')');
             }
             if ($qty < $plan && $reason === '') {
@@ -370,8 +411,19 @@ class PickingListController {
             // Pilihan operator saat qty kurang. Tidak dipilih = cukup segini, tab Selesai menampilkan "Kurang X".
             $rest = round($plan - $qty, 3);
             if ($rest > 0 && ($input['rest_open'] ?? false) === true) {
-                $this->picking->addRemainder($row, $pallet, $rest);
+                $restRows[] = [$row, $pallet, $rest];
             }
+        }
+
+        // Setelah semua baris tercatat: sisa tidak boleh melebihi kekurangan material itu, karena sebagian
+        // bisa sudah ditutup pallet tambahan. Tiap baris sisa ikut mengurangi kekurangan berikutnya.
+        foreach ($restRows as [$row, $pallet, $rest]) {
+            $shortage = $this->shortage($listId, $row['item_code']);
+            if ($shortage <= 0) continue;
+            $needed = $this->picking->requestUnit($listId, $row['item_code']) === 'sap'
+                ? $this->unitsForSap($shortage, (float) $pallet['conversion_factor'])
+                : $shortage;
+            $this->picking->addRemainder($row, $pallet, min($rest, $needed));
         }
 
         $finished = $this->picking->countOpenPallets($listId) === 0;
@@ -380,6 +432,7 @@ class PickingListController {
         }
 
         $this->conn->commit();
+        notifyTransaction($this->conn, $transactionCode, $this->userId);
 
         jsonResponse(['success' => true, 'transaction_code' => $transactionCode, 'finished' => $finished]);
     }
@@ -420,6 +473,58 @@ class PickingListController {
             throw new Exception("Pallet {$row['pallet_number']} item {$row['item_code']} sudah di-Submit, buka ulang daftar ini");
         }
         return $row;
+    }
+
+    // Pallet yang boleh masuk daftar: masih ada isinya dan belum dipesan. Panggil lockStock() dulu.
+    private function freePallet(string $itemCode, string $expDate, int $palletNumber): array {
+        $this->stock->setItemCode($itemCode);
+        $this->stock->setExpDate($expDate);
+        $this->stock->setPalletNumber($palletNumber);
+        $pallet = $this->stock->findPallet();
+
+        if (!$pallet || (float) $pallet['qty_actual'] <= 0) {
+            throw new Exception("Pallet $palletNumber exp $expDate sudah tidak ada stoknya");
+        }
+        $usedBy = $this->picking->reservedMap()[palletKey($itemCode, $expDate, $palletNumber)] ?? null;
+        if ($usedBy !== null) {
+            throw new Exception("Pallet $palletNumber exp $expDate sudah masuk picking list $usedBy");
+        }
+        return $pallet;
+    }
+
+    // Kekurangan satu material dalam satuan permintaan = diminta - sudah dikirim - yang akan diambil.
+    // Negatif = lebih. Hitungannya sama dengan requestTotal() di pickinglist.js.
+    private function shortage(int $listId, string $itemCode): float {
+        $items = array_column($this->picking->findItems($listId), null, 'item_code');
+        if (!isset($items[$itemCode])) {
+            throw new Exception("Item $itemCode tidak ada di picking list ini");
+        }
+        $isSap = $items[$itemCode]['request_unit'] === 'sap';
+        $total = 0.0;
+        foreach ($this->picking->findPallets($listId) as $row) {
+            if ($row['item_code'] !== $itemCode || $row['status'] === 'CANCELLED') continue;
+            $qty    = $row['status'] === 'PICKED' ? $row['qty_taken'] : $row['qty_target'];
+            $total += (float) ($isSap ? $row['qty_sap'] : $qty);
+        }
+        return round((float) $items[$itemCode]['qty_requested'] - $total, 3);
+    }
+
+    // Baris stok (terkunci) dari pallet yang sekarang dipakai baris ini.
+    private function palletOf(array $row): array {
+        $this->stock->setItemCode($row['item_code']);
+        $this->stock->setExpDate($row['exp_date']);
+        $this->stock->setPalletNumber((int) $row['pallet_number']);
+        $pallet = $this->stock->findPallet();
+        if (!$pallet) {
+            throw new Exception("Pallet {$row['pallet_number']} exp {$row['exp_date']} tidak ditemukan di stok");
+        }
+        return $pallet;
+    }
+
+    // Qty terbanyak untuk satu baris: sesuai permintaan, kecuali pallet pengganti = sampai isi palletnya.
+    private function maxQty(array $row): float {
+        $plan = (float) $row['qty_plan'];
+        return $row['replace_reason'] ? max($plan, (float) $this->palletOf($row)['qty_actual']) : $plan;
     }
 
     // Qty SAP kalau $qty unit diambil dari $pallet (aturan yang sama dengan saveOutboundRow).
@@ -573,6 +678,7 @@ $routes = [
         'close'   => 'close',
         'check'   => 'check',
         'replace' => 'replace',
+        'add'     => 'add',
         'submit'  => 'submit',
     ],
 ];

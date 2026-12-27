@@ -17,7 +17,7 @@ CREATE TABLE IF NOT EXISTS picking_lists (
     list_code     VARCHAR(20)  NOT NULL,          -- mis. RMPMPL26120001
     destination   VARCHAR(100) NOT NULL,          -- sama dengan tujuan OUTBOUND (library/outbound.php)
     delivery_date DATE         NOT NULL,          -- tanggal pengiriman, tanpa jam
-    note          VARCHAR(150) NULL,
+    note          VARCHAR(400) NULL,  -- catatan (maks 150) + "; Ditutup karena: alasan"
     status        ENUM('OPEN','DONE','CLOSED') NOT NULL DEFAULT 'OPEN',
     created_by    INT UNSIGNED NOT NULL,
     created_at    TIMESTAMP    NOT NULL DEFAULT CURRENT_TIMESTAMP,

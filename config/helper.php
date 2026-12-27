@@ -182,8 +182,11 @@ function canAccess(string $role, string $page): bool {
 // daftarnya juga dikirim ke browser saat login (canDo() di auth.js, hanya untuk tampilan).
 //   edit-exp = ganti exp date pallet di popup detail Stock Overview (StockRemark.php)
 //   manage-picking = buat & tutup picking list, dan melihat tab Selesai (PickingListController.php)
+//   notify-transaction = menerima notifikasi transaksi di HP/laptop (library/notification.php)
+//   notify-picking = menerima notifikasi picking list baru
 const ROLE_ACTIONS = [
-    'admin' => ['edit-exp', 'edit-batch', 'manage-picking'],
+    'admin'    => ['edit-exp', 'edit-batch', 'manage-picking', 'notify-transaction'],
+    'operator' => ['notify-transaction', 'notify-picking'],
 ];
 
 function canDo(string $role, string $action): bool {
