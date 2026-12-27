@@ -1,6 +1,7 @@
 import { setContent, q, escapeHtml, binDatalistHtml, emptyRowHtml, formatNumber, formatQtySap, sumByUnit, QTY_SAP_DECIMALS } from "../utilities/tools.js";
 import { apiFetch } from "../utilities/auth.js";
 import { toast } from "../utilities/toast.js";
+import { confirmDialog } from "../utilities/popups.js";
 import { materialAutocomplete, ITEM_CODE_PATTERN } from "../utilities/materialAutocomplete.js";
 import { scanButtonHtml } from "../utilities/scanner.js";
 import { binButtonsHtml } from "../utilities/binPicker.js";
@@ -215,11 +216,11 @@ function qtySapPerPallet(){
 
 function calculateQtySap(){
     const qtySap = qtySapPerPallet();
-    q('#qty-sap').value = qtySap === null ? '' : qtySap.toFixed(QTY_SAP_DECIMALS);
+    q('#qty-sap').value = formatQtySap(qtySap);
     renderAddTotal();
 }
 
-// Total yang akan di-Add, di bawah Jumlah Pallet, mis. "Total 160 Sak (4.000,0000 KG)".
+// Total yang akan di-Add, di bawah Jumlah Pallet, mis. "Total 160 Sak (4.000 KG)".
 // Hanya tampil kalau lebih dari 1 pallet (1 pallet = sama dengan isian qty-nya).
 function renderAddTotal(){
     const qty = parseFloat(q('#qty-fisik').value);
@@ -295,7 +296,7 @@ async function handleAdd(){
         qty_actual:    qtyFisik,
         uom_fisik:     currentMaterial.uom_fisik,
         conversion_factor: conversionFactor,
-        qty_sap:       q('#qty-sap').value,
+        qty_sap:       qtySapPerPallet(),
         uom_sap:       currentMaterial.uom_sap,
         bin:           '',   // kosong = ikut Bin (Semua Baris) jika diisi, atau diisi per baris di tabel
         remark:        q('#remark').value.trim(),
@@ -360,8 +361,8 @@ function renderPreview(){
             <td class="num">${escapeHtml(row.pallet_number)}</td>
             <td class="num">${escapeHtml(row.qty_actual)}</td>
             <td>${escapeHtml(row.uom_fisik)}</td>
-            <td class="num">${escapeHtml(row.conversion_factor)}</td>
-            <td class="num">${escapeHtml(row.qty_sap)}</td>
+            <td class="num">${formatNumber(row.conversion_factor)}</td>
+            <td class="num">${formatQtySap(row.qty_sap)}</td>
             <td>${escapeHtml(row.uom_sap)}</td>
             <td>
                 <div class="input-group cell-bin">
@@ -427,6 +428,23 @@ function handleDeleteRow(e){
     renderPreview();
 }
 
+// Setelah Submit, bukti penerimaan langsung dibuka di tab baru untuk ditandatangani dan dicetak.
+// Tab dibuka setelah server membalas, jadi browser tertentu (atau jaringan lambat) bisa memblokirnya
+// (window.open = null). Kalau begitu tanya dulu: klik tombolnya membuat browser mengizinkan.
+async function openPrint(code){
+    const url = `controller/TransactionPrint.php?code=${encodeURIComponent(code)}`;
+    if (window.open(url, '_blank')) return;
+
+    const ok = await confirmDialog({
+        title: 'Buka halaman cetak?',
+        message: `${code} sudah tersimpan, tapi browser memblokir tab cetaknya.`,
+        confirmText: 'Buka cetakan',
+        cancelText: 'Nanti saja',
+        icon: 'printer',
+    });
+    if (ok) window.open(url, '_blank');
+}
+
 async function handleSubmit(){
     if (state.length === 0) {
         toast('Belum ada pallet yang di-Add', 'warning');
@@ -471,6 +489,7 @@ async function handleSubmit(){
             showBinErrors = false;
             q('#global-bin').value = '';
             renderPreview();
+            openPrint(data.transaction_code);
         } else {
             toast('Gagal: ' + data.error, 'error');
         }

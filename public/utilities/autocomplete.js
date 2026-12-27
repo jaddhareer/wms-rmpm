@@ -39,6 +39,14 @@ export function autocomplete(input, { search, renderItem, onSelect, minLength = 
         return list.style.display !== 'none';
     }
 
+    // Lebar maksimal = ruang dari sisi kiri input sampai tepi layar (sisa 16px), supaya deskripsi
+    // panjang turun baris dan halaman tidak bisa tergeser ke samping di HP.
+    function open(){
+        const space = document.documentElement.clientWidth - wrapper.getBoundingClientRect().left - 16;
+        list.style.maxWidth = `${Math.min(480, space)}px`;
+        list.style.display = 'block';
+    }
+
     function close(){
         list.style.display = 'none';
         list.innerHTML = '';
@@ -56,7 +64,7 @@ export function autocomplete(input, { search, renderItem, onSelect, minLength = 
         items = [];
         active = -1;
         list.innerHTML = `<div class="ac-message">${text}</div>`;
-        list.style.display = 'block';
+        open();
     }
 
     function render(){
@@ -65,7 +73,7 @@ export function autocomplete(input, { search, renderItem, onSelect, minLength = 
                 ${renderItem(item)}
             </div>
         `).join('');
-        list.style.display = 'block';
+        open();
         highlight();
     }
 

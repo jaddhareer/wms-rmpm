@@ -916,7 +916,7 @@ tr.is-inactive > td { color: var(--muted); }
     z-index: 100;
     width: max-content;
     min-width: 100%;
-    max-width: min(480px, calc(100vw - 32px));
+    /* max-width dihitung saat daftar dibuka: open() di autocomplete.js */
     max-height: 280px;
     overflow-y: auto;
     background: var(--surface);
@@ -1031,6 +1031,127 @@ p.dash-note:empty { display: none; }
 .dash-chart details { margin-top: 12px; }
 .dash-chart summary { margin: 0; font-weight: 600; color: var(--accent-strong); cursor: pointer; }
 .dash-chart details .table-wrap { margin-top: 8px; }
+
+/* 10b. Picking List ------------------------------------------------------ */
+.nav-count {
+    min-width: 22px;
+    margin-left: auto;
+    padding: 1px 7px;
+    font-size: 12px;
+    font-weight: 700;
+    line-height: 1.5;
+    color: var(--on-accent);
+    text-align: center;
+    background: var(--accent);
+    border-radius: 999px;
+}
+
+.badge-late  { color: var(--danger); background: var(--danger-soft); }
+.badge-today { color: var(--accent-strong); background: var(--accent-soft); }
+.badge-short { color: #9a3412; background: #fde9df; }
+
+.tabs { display: flex; gap: 4px; margin-bottom: 16px; border-bottom: 1px solid var(--border); }
+.tab { color: var(--text-2); background: none; border: 0; border-bottom: 3px solid transparent; border-radius: 0; box-shadow: none; }
+.tab[aria-selected="true"] { color: var(--accent-strong); border-bottom-color: var(--accent); }
+
+/* Satu daftar = satu kartu yang seluruhnya bisa ditekan. */
+.picking-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(320px, 100%), 1fr)); gap: 12px; }
+.picking-empty { grid-column: 1 / -1; margin: 0; }
+.picking-card {
+    display: grid;
+    align-content: start;
+    justify-content: stretch;
+    gap: 4px;
+    padding: 14px 16px;
+    font-weight: 400;
+    line-height: 1.4;
+    text-align: left;
+    white-space: normal;
+    background: var(--surface);
+    border-color: var(--border);
+    border-radius: var(--radius);
+}
+.picking-card:hover:not(:disabled) { background: var(--surface); border-color: var(--accent); }
+.picking-card-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; font-size: 16px; }
+.picking-card-meta { margin: 0; font-size: 13px; color: var(--text-2); font-variant-numeric: tabular-nums; }
+.picking-card-note { margin: 0; font-size: 14px; overflow-wrap: anywhere; }
+.picking-progress { display: flex; align-items: center; gap: 10px; margin-top: 6px; font-size: 13px; font-weight: 600; white-space: nowrap; }
+.picking-progress > progress { flex: 1; min-width: 0; height: 8px; overflow: hidden; appearance: none; background: #ecebe6; border: 0; border-radius: 4px; }
+.picking-progress > progress::-webkit-progress-bar { background: #ecebe6; }
+.picking-progress > progress::-webkit-progress-value { background: var(--accent); }
+.picking-progress > progress::-moz-progress-bar { background: var(--accent); }
+
+/* Popup satu daftar */
+.picking-popup { width: 800px; }
+.picking-head { margin-bottom: 14px; }
+.picking-head > h3 { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 4px; }
+.picking-head-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.picking-head > .callout { margin: 12px 0 0; font-size: 14px; }
+.picking-subtitle { margin: 18px 0 8px; font-size: 15px; }
+.picking-quick { display: flex; flex-wrap: wrap; gap: 8px; }
+
+/* Isi daftar: per material satu judul + satu tabel pallet (boleh digeser di HP). Satu pallet = satu
+   <tbody>: baris isi + baris catatan (alasan, peringatan), yang disembunyikan kalau kosong. */
+.picking-group + .picking-group { margin-top: 18px; }
+.picking-group-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 2px 14px; margin-bottom: 6px; }
+.picking-total { display: flex; flex-wrap: wrap; gap: 2px 12px; font-size: 14px; color: var(--text-2); font-variant-numeric: tabular-nums; }
+.picking-total b { color: var(--text); }
+.picking-total > .is-sent b { color: var(--success); }
+.picking-total > .is-rest b { color: var(--accent-strong); }
+.picking-material { margin: 0; font-size: 17px; line-height: 1.3; overflow-wrap: anywhere; }
+.picking-material > small { font-size: 13px; font-weight: 400; color: var(--text-2); }
+.picking-table td { vertical-align: top; }
+.picking-table td small { display: block; font-size: 13px; font-weight: 400; color: var(--text-2); }
+.picking-table label { display: block; cursor: pointer; }
+.picking-table .picking-bin { font-size: 15px; }
+.picking-table .picking-check { width: 24px; height: 24px; margin: 0; }
+.picking-table .picking-qty-input { width: 92px; text-align: right; }
+.picking-table .picking-supplier { min-width: 130px; white-space: normal; }
+.picking-row > tr > td, .picking-row > tr:hover > td { background: none; border-bottom: 0; }
+.picking-row + .picking-row > tr:first-child > td { border-top: 1px solid var(--border); }
+.picking-row.is-checked { background: var(--accent-soft); }
+/* Catatan tetap terlihat (menempel di kiri) walau tabelnya digeser. */
+.picking-notes > td { padding-top: 0; white-space: normal; }
+.picking-notes-box { position: sticky; left: 10px; display: grid; gap: 4px; width: min(100%, 260px); }
+
+/* Pilihan pallet pengganti (popup Ganti): satu pallet = satu blok. */
+.picking-items { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
+.picking-item {
+    display: grid;
+    grid-template-columns: 1fr auto;
+    align-items: center;
+    gap: 4px 8px;
+    padding: 10px 12px;
+    font-size: 14px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+}
+.picking-option:has(:checked) { background: var(--accent-soft); border-color: #f1c47f; }
+.picking-item-main { display: flex; align-items: center; gap: 12px; min-width: 0; min-height: 40px; cursor: pointer; }
+.picking-item-main > input { flex: none; width: 24px; height: 24px; margin: 0; }
+.picking-done-mark { flex: none; display: flex; justify-content: center; width: 24px; color: var(--success); }
+.picking-bin { min-width: 0; font-size: 18px; font-weight: 700; overflow-wrap: anywhere; }
+.picking-item-body { display: grid; grid-column: 1 / -1; gap: 6px; min-width: 0; padding-left: 36px; }
+.picking-item-meta { display: flex; flex-wrap: wrap; gap: 2px 14px; color: var(--text-2); font-variant-numeric: tabular-nums; }
+.picking-item-meta b { font-weight: 600; color: var(--text); }
+.picking-item-info { font-size: 13px; color: var(--text-2); overflow-wrap: anywhere; }
+.picking-item-info:empty { display: none; }
+.picking-warning, .picking-short { font-size: 13px; color: #9a3412; overflow-wrap: anywhere; }
+.picking-qty { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.picking-qty > input { width: 110px; text-align: right; }
+.picking-option { cursor: pointer; }
+.picking-option.is-disabled { opacity: .6; cursor: not-allowed; }
+.picking-option.is-disabled > .picking-item-main { cursor: not-allowed; }
+.picking-option-qty { font-weight: 600; }
+
+/* Buat daftar */
+.input-group > .unit-select { flex: 0 0 96px; }
+.picking-option-qty { text-align: right; }
+.picking-option-qty > small { font-weight: 400; color: var(--text-2); }
+.picking-draft { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; } /* minmax(0): tabel lebar digeser di dalam blok, bukan melebarkan kartu */
+.picking-short { margin-bottom: 10px; }
+.draft-expired { display: inline-flex; align-items: center; gap: 10px; min-height: 36px; margin-bottom: 8px; font-size: 14px; cursor: pointer; }
+.draft-expired > input { flex: none; width: 20px; height: 20px; margin: 0; }
 
 /* 11. Layar kecil (HP) --------------------------------------------------- */
 @media (max-width: 639.98px) {

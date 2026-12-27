@@ -51,12 +51,16 @@ export function formatNumber(value){
 // Jumlah desimal qty SAP, sama dengan QTY_SAP_DECIMALS di config/helper.php.
 export const QTY_SAP_DECIMALS = 4;
 
-// Qty SAP selalu tampil 4 desimal: "5325" -> "5.325,0000". Pasangan formatQtySap() di helper.php.
+// Qty SAP tampil tanpa nol di belakang koma: "5325.0000" -> "5.325", "35.5000" -> "35,5". Angkanya
+// tidak dibulatkan (tetap sampai 4 desimal kalau ada). Pasangan formatQtySap() di helper.php.
 export function formatQtySap(value){
-    const n = parseFloat(value);
-    return Number.isFinite(n)
-        ? n.toLocaleString('id-ID', { minimumFractionDigits: QTY_SAP_DECIMALS, maximumFractionDigits: QTY_SAP_DECIMALS })
-        : '';
+    return formatNumber(value);
+}
+
+// Qty SAP kalau `qty` unit diambil dari satu pallet, hanya untuk tampilan. Sama dengan aturan
+// saveOutboundRow() di library/outbound.php: seluruh isi = sisa qty SAP persis, sebagian = qty x faktor.
+export function sapOfPallet(qty, stockQty, stockSap, factor){
+    return Math.abs(qty - Number(stockQty)) < 0.0005 ? Number(stockSap) : qty * Number(factor);
 }
 
 // Total qty per UoM, mis. "150 ROLL, 20 BAG". Satu daftar bisa berisi beberapa item dengan
@@ -90,6 +94,27 @@ export async function fetchPallet(itemCode, expDate, palletNumber){
 export function setInputValue(input, value){
     input.value = value;
     input.dispatchEvent(new Event('input', { bubbles: true }));
+}
+
+// Tujuan outbound [nilai di database, teks], dipakai Outbound dan Picking List.
+// SAMA dengan OUTBOUND_DESTINATIONS di library/outbound.php (ubah keduanya).
+export const OUTBOUND_DESTINATIONS = [
+    ['FERMENTASI', 'Fermentasi'],
+    ['DRYING', 'Drying'],
+    ['PACKAGING', 'Packaging'],
+    ['PROPAGATION', 'Propagation'],
+    ['QUALITY', 'Quality'],
+    ['OTHER', 'Other'],
+];
+
+export function destinationOptionsHtml(){
+    return '<option value="">-- pilih --</option>'
+        + OUTBOUND_DESTINATIONS.map(([value, label]) => `<option value="${value}">${label}</option>`).join('');
+}
+
+// 'FERMENTASI' -> 'Fermentasi'. Nilai yang tidak dikenal ditampilkan apa adanya.
+export function destinationLabel(value){
+    return OUTBOUND_DESTINATIONS.find(([v]) => v === value)?.[1] ?? value;
 }
 
 // Saran bin yang muncul di semua input bin (lewat <datalist>).

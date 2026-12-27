@@ -2,7 +2,7 @@ import { escapeHtml } from "./tools.js";
 import { apiFetch } from "./auth.js";
 import { autocomplete } from "./autocomplete.js";
 
-// Autocomplete khusus input item code. Dipakai Inbound, Outbound, dan Bin to Bin
+// Autocomplete khusus input item code. Dipakai Inbound, Outbound, Bin to Bin, dan Picking List
 // supaya cara mencari material di semua halaman seragam.
 //
 // Alur: ketik deskripsi -> saran dari material master -> dipilih
@@ -15,7 +15,7 @@ const MATERIAL_API = 'controller/MaterialController.php';
 // Jangan pakai length === 9: deskripsi 9 huruf (mis. "quadriple") ikut terpicu.
 export const ITEM_CODE_PATTERN = /^\d{9}$/;
 
-// inStockOnly: true = hanya material yang masih punya stok (Outbound, Bin to Bin).
+// inStockOnly: true = hanya material yang masih punya stok (Outbound, Bin to Bin, Picking List).
 export function materialAutocomplete(input, { onSelect, inStockOnly = false }){
     input.placeholder = 'scan item code / ketik deskripsi';
 

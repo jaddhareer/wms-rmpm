@@ -24,33 +24,40 @@ if (!canAccess($user['role'], 'transactions')) {
 
 // Judul dokumen & label tanda tangan per jenis transaksi.
 // Ubah di sini kalau istilah di lapangan berbeda.
+// 'required' = wajib tanda tangan dan nama di layar sebelum bisa print. Hanya Staff Gudang: pihak
+// luar dan supervisor menandatangani di kertas (kotaknya tetap bisa diisi di layar kalau mau).
+const STAFF_ROLE      = ['role' => 'Staff Gudang', 'required' => true];
+const SUPERVISOR_SIGN = ['label' => 'Diketahui oleh', 'role' => 'Supervisor'];
 const PRINT_DOCS = [
     'INBOUND' => [
         'title' => 'Bukti Penerimaan Barang (Inbound)',
         'signs' => [
             ['label' => 'Diserahkan oleh', 'role' => 'Supplier / Pengirim'],
-            ['label' => 'Diterima oleh',   'role' => 'Staff Gudang'],
+            ['label' => 'Diterima oleh'] + STAFF_ROLE,
+            SUPERVISOR_SIGN,
         ],
     ],
     'OUTBOUND' => [
         'title' => 'Bukti Pengeluaran Barang (Outbound)',
         'signs' => [
-            ['label' => 'Diserahkan oleh', 'role' => 'Staff Gudang'],
-            ['label' => 'Diterima oleh',   'role' => 'Produksi / Quality'],
+            ['label' => 'Diserahkan oleh'] + STAFF_ROLE,
+            ['label' => 'Diterima oleh', 'role' => 'Produksi / Quality'],
+            SUPERVISOR_SIGN,
         ],
     ],
     'RETUR' => [
         'title' => 'Bukti Retur Barang',
         'signs' => [
             ['label' => 'Diserahkan oleh', 'role' => 'Produksi / Quality'],
-            ['label' => 'Diterima oleh',   'role' => 'Staff Gudang'],
+            ['label' => 'Diterima oleh'] + STAFF_ROLE,
+            SUPERVISOR_SIGN,
         ],
     ],
     'MUTASI' => [
         'title' => 'Bukti Mutasi Bin (Bin to Bin)',
         'signs' => [
-            ['label' => 'Dipindahkan oleh', 'role' => 'Staff Gudang'],
-            ['label' => 'Diperiksa oleh',   'role' => 'Supervisor'],
+            ['label' => 'Dipindahkan oleh'] + STAFF_ROLE,
+            ['label' => 'Diperiksa oleh', 'role' => 'Supervisor'],
         ],
     ],
 ];

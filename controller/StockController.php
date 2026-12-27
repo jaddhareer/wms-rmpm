@@ -21,7 +21,18 @@ $stock = new Stock($conn);
 if ($sourceBin) {
     jsonResponse($stock->getStockByBin($sourceBin));
 } else if ($itemCode) {
-    jsonResponse($stock->getStockByItemCode($itemCode));
+    $pallets = $stock->getStockByItemCode($itemCode);
+
+    // &picking=1 (menu Outbound): tandai pallet yang sudah masuk picking list yang masih terbuka.
+    if (($_GET['picking'] ?? '') === '1') {
+        $reserved = (new PickingList($conn))->reservedMap();
+        foreach ($pallets as &$pallet) {
+            $pallet['picking_list'] = $reserved[palletKey($pallet['item_code'], $pallet['exp_date'], $pallet['pallet_number'])] ?? null;
+        }
+        unset($pallet);
+    }
+
+    jsonResponse($pallets);
 } else {
     jsonResponse(['status' => 'error', 'message' => 'isi source bin atau item code terlebih dahulu'], 400);
 }

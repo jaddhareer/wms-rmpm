@@ -51,7 +51,7 @@ try {
             'Source', 'Source Bin', 'Destination', 'Destination Bin', 'Pallet Tujuan',
             'Qty', 'UoM', 'Qty SAP', 'UoM SAP', 'User', 'Remark', 'Date Time',
         ]);
-        $xlsx->setFourDecimalColumns(['Qty SAP']); // tampil 4 desimal, sama dengan di layar
+        $xlsx->setFourDecimalColumns(['Qty SAP']); // di Excel tetap 4 desimal supaya komanya sejajar
 
         foreach ($rows as $r) {
             $xlsx->addRow([

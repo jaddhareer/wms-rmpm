@@ -1,6 +1,7 @@
-import { setContent, q, escapeHtml, emptyRowHtml, formatNumber, formatQtySap, sumByUnit, QTY_SAP_DECIMALS } from "../utilities/tools.js";
+import { setContent, q, escapeHtml, emptyRowHtml, formatNumber, formatQtySap, sumByUnit, destinationOptionsHtml, QTY_SAP_DECIMALS } from "../utilities/tools.js";
 import { apiFetch } from "../utilities/auth.js";
 import { toast } from "../utilities/toast.js";
+import { confirmDialog } from "../utilities/popups.js";
 import { openPalletChecklist } from "../utilities/palletChecklist.js";
 import { materialAutocomplete, ITEM_CODE_PATTERN } from "../utilities/materialAutocomplete.js";
 import { replaceParams } from "../utilities/router.js";
@@ -38,16 +39,7 @@ export function outbound(params = {}){
             <div class="form-grid">
                 <div class="field">
                     <label for="destination">Outbound To</label>
-                    <!-- Pilihan ini SAMA dengan $allowedDestinations di controller/Outbound.php (ubah keduanya). -->
-                    <select id="destination">
-                        <option value="">-- pilih --</option>
-                        <option value="FERMENTASI">Fermentasi</option>
-                        <option value="DRYING">Drying</option>
-                        <option value="PACKAGING">Packaging</option>
-                        <option value="PROPAGATION">Propagation</option>
-                        <option value="QUALITY">Quality</option>
-                        <option value="OTHER">Other</option>
-                    </select>
+                    <select id="destination">${destinationOptionsHtml()}</select>
                 </div>
                 <div class="field wide">
                     <label for="remark">Remark</label>
@@ -189,7 +181,7 @@ async function openChecklist(itemCode, preselect = null){
     const myRequest = ++requestId;
     let data;
     try {
-        const res = await apiFetch(`controller/StockController.php?item_code=${encodeURIComponent(itemCode)}`);
+        const res = await apiFetch(`controller/StockController.php?item_code=${encodeURIComponent(itemCode)}&picking=1`);
         data = await res.json();
         if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
     } catch (err) {
@@ -274,6 +266,11 @@ function addPallets(pallets){
     const remarks = added.filter(p => p.remark).map(p => `pallet ${p.pallet_number} exp ${p.exp_date}: ${p.remark}`);
     if (remarks.length > 0) toast(`Remark ${remarks.join(' · ')}`, 'info');
 
+    // Pallet yang sudah masuk picking list tetap boleh dipakai, tapi operator harus tahu.
+    // Saat Submit, server mengecek lagi dan meminta konfirmasi (Outbound.php).
+    const reserved = added.filter(p => p.picking_list).map(p => `pallet ${p.pallet_number} exp ${p.exp_date} (${p.picking_list})`);
+    if (reserved.length > 0) toast(`Sudah masuk picking list: ${reserved.join(', ')}`, 'warning');
+
     // Siap untuk scan item berikutnya.
     q('#item-code').value = '';
     q('#item-code').focus();
@@ -282,7 +279,7 @@ function addPallets(pallets){
     return true;
 }
 
-// Qty SAP satu baris daftar (teks 4 desimal), atau '' kalau qty belum valid.
+// Qty SAP satu baris daftar (dibulatkan 4 desimal), atau '' kalau qty belum valid.
 // Hanya untuk ditampilkan. Server menghitung ulang sendiri.
 function qtySapOf(row){
     const qty = row.qty_actual;
@@ -334,7 +331,7 @@ function renderPreview(){
                        aria-label="Qty pallet ${escapeHtml(row.pallet_number)} exp ${escapeHtml(row.exp_date)}">
             </td>
             <td>${escapeHtml(row.uom_fisik)}</td>
-            <td class="num cell-sap">${escapeHtml(row.qty_sap)}</td>
+            <td class="num cell-sap">${formatQtySap(row.qty_sap)}</td>
             <td>${escapeHtml(row.uom_sap)}</td>
             <td class="wrap">${escapeHtml(row.remark)}</td>
             <td><button type="button" class="btn-delete btn-sm btn-danger" data-index="${index}" data-icon="trash">Hapus</button></td>
@@ -353,7 +350,7 @@ function handleQtyInput(e){
     row.qty_sap = qtySapOf(row);
 
     input.classList.toggle('is-invalid', qtyProblem(row) !== null);
-    input.closest('tr').querySelector('.cell-sap').textContent = row.qty_sap;
+    input.closest('tr').querySelector('.cell-sap').textContent = formatQtySap(row.qty_sap);
     renderTotal();
 }
 
@@ -363,6 +360,16 @@ function handleDeleteRow(e){
 
     state.splice(Number(button.dataset.index), 1);
     renderPreview();
+}
+
+// pickingOk = operator sudah setuju memakai pallet yang ada di picking list.
+async function sendOutbound(pickingOk = false){
+    const res = await apiFetch(`controller/Outbound.php${pickingOk ? '?picking_ok=1' : ''}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(state),
+    });
+    return res.json();
 }
 
 async function handleSubmit(){
@@ -384,12 +391,18 @@ async function handleSubmit(){
     button.disabled = true;
 
     try {
-        const res = await apiFetch('controller/Outbound.php', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(state),
-        });
-        const data = await res.json();
+        let data = await sendOutbound();
+
+        // Ada pallet yang sudah masuk picking list: belum disimpan, tanya operator dulu.
+        if (data.needs_confirm) {
+            const ok = await confirmDialog({
+                title: 'Pallet ada di picking list',
+                message: `${data.error}. Tetap keluarkan dari menu Outbound?`,
+                confirmText: 'Tetap Submit',
+            });
+            if (!ok) return;
+            data = await sendOutbound(true);
+        }
 
         if (data.success) {
             toast('Berhasil disimpan: ' + data.transaction_code, 'success');

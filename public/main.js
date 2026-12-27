@@ -5,6 +5,7 @@ import { inbound, hasUnsubmitted as inboundUnsubmitted } from "./pages/Inbound.j
 import { bintobin, hasUnsubmitted as bintobinUnsubmitted } from "./pages/bintobin.js";
 import { outbound, hasUnsubmitted as outboundUnsubmitted } from "./pages/outbound.js";
 import { retur, hasUnsubmitted as returUnsubmitted } from "./pages/retur.js";
+import { pickinglist, hasUnsubmitted as pickingUnsubmitted } from "./pages/pickinglist.js";
 import { transactions } from "./pages/transactions.js";
 import { stock } from "./pages/stock.js";
 import { material } from "./pages/material.js";
@@ -12,8 +13,12 @@ import { users, showChangePasswordPopup } from "./pages/users.js";
 import { fetchCurrentUser, showLoginScreen, onUserChange, logout, canOpen, onNewVersion, checkForNewVersion } from "./utilities/auth.js";
 import { toast } from "./utilities/toast.js";
 import { confirmDialog } from "./utilities/popups.js";
+import { refreshPickingCount, renderPickingCount } from "./utilities/pickingCount.js";
 import { initScanButtons } from "./utilities/scanner.js";
 import { initBinPickerButtons } from "./utilities/binPicker.js";
+import { refreshStaleCss } from "./utilities/freshCss.js";
+
+refreshStaleCss(); // tab yang dipulihkan browser bisa memakai CSS lama dari cache
 
 const app = document.getElementById('app');
 
@@ -22,7 +27,7 @@ const app = document.getElementById('app');
 // Ikon = nama data-icon di public/icons.css.
 const MENU_GROUPS = [
     [['dashboard', 'Dashboard', 'grid']],
-    [['inbound', 'Inbound', 'inbound'], ['outbound', 'Outbound', 'outbound'], ['bintobin', 'Bin to Bin', 'swap'], ['retur', 'Retur', 'undo']],
+    [['inbound', 'Inbound', 'inbound'], ['outbound', 'Outbound', 'outbound'], ['bintobin', 'Bin to Bin', 'swap'], ['retur', 'Retur', 'undo'], ['pickinglist', 'Picking List', 'list']],
     [['transactions', 'Histori Transaksi', 'history'], ['stock', 'Stock Overview', 'package']],
     [['material', 'Material', 'tag'], ['user', 'User', 'users']],
 ];
@@ -104,11 +109,12 @@ function renderMenu(){
         .map(group => group.filter(([page]) => canOpen(page)))
         .filter(group => group.length > 0)
         .map(group => `<div class="nav-group">${group
-            .map(([page, label, icon]) => `<button type="button" class="nav-btn" data-page="${page}" data-icon="${icon}">${label}</button>`)
+            .map(([page, label, icon]) => `<button type="button" class="nav-btn" data-page="${page}" data-icon="${icon}">${label}${page === 'pickinglist' ? '<span class="nav-count" id="nav-picking-count" title="Daftar yang belum selesai" hidden></span>' : ''}</button>`)
             .join('')}</div>`)
         .join('');
 
     markActiveMenu();
+    renderPickingCount();
 }
 
 // Beri kelas 'active' pada menu halaman yang sedang tampil.
@@ -173,7 +179,7 @@ let updateAvailable = false;
 // Daftar yang belum di-Submit di halaman MANA PUN, bukan hanya yang sedang tampil:
 // daftar Inbound tetap tersimpan walau operator sedang membuka menu lain.
 function hasUnsubmittedList(){
-    return inboundUnsubmitted() || outboundUnsubmitted() || bintobinUnsubmitted() || returUnsubmitted();
+    return inboundUnsubmitted() || outboundUnsubmitted() || bintobinUnsubmitted() || returUnsubmitted() || pickingUnsubmitted();
 }
 
 // Isian form yang sudah diketik di halaman yang tampil (filter tidak dihitung).
@@ -247,6 +253,7 @@ function renderPage(page, params = {}){
 
     activePage = page;
     markActiveMenu();
+    refreshPickingCount(); // angka di menu Picking List
 
     // Menu yang ada tapi tidak boleh untuk role ini (mis. operator mengetik #user di URL).
     // Ini hanya tampilan: kalau controller-nya tetap dipanggil, server membalas 403.
@@ -265,6 +272,8 @@ function renderPage(page, params = {}){
         bintobin(params);
     } else if(page === 'retur'){
         retur(params);
+    } else if(page === 'pickinglist'){
+        pickinglist(params);
     } else if(page === 'transactions'){
         transactions();
     } else if(page === 'stock'){

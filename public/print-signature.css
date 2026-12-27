@@ -1,0 +1,84 @@
+/* Kotak + popup tanda tangan di halaman cetak (view/print_signature.php). Dipakai transaction_print.php
+   dan picking_list_print.php. */
+
+/* Tanda tangan */
+.sig-section { margin-top: 28px; break-inside: avoid; }
+.sig-grid { display: flex; gap: 40px; flex-wrap: wrap; }
+.sig-box { width: 260px; }
+.sig-label { font-weight: bold; margin-bottom: 6px; }
+.sig-pad-wrap {
+    position: relative; width: 100%; height: 100px;
+    border: 1px dashed #999; cursor: pointer; background: #fff;
+}
+.sig-pad-wrap:hover { border-color: #e08600; }
+.sig-placeholder {
+    position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+    color: #999; pointer-events: none; text-align: center; padding: 0 8px;
+}
+.sig-img { display: none; max-width: 100%; max-height: 100%; margin: 0 auto; }
+.sig-line { border-top: 1px solid #111; margin-top: 4px; }
+.sig-name-input {
+    width: 100%; min-height: 36px; margin-top: 6px; padding: 6px;
+    font-size: 15px; border: 1px solid #ccc; border-radius: 5px;
+}
+.sig-name-print { display: none; margin-top: 6px; font-weight: bold; }
+.sig-role { font-size: 11px; color: #666; margin-top: 2px; }
+
+/* Popup tanda tangan */
+.sig-overlay {
+    display: none; position: fixed; inset: 0; z-index: 1000; padding: 12px;
+    background: rgba(0, 0, 0, .55); align-items: center; justify-content: center;
+}
+.sig-overlay.active { display: flex; }
+.sig-modal {
+    width: min(720px, 100%); max-height: calc(100dvh - 24px); overflow: hidden;
+    background: #fff; padding: 18px; border-radius: 12px; box-shadow: 0 10px 35px rgba(0, 0, 0, .25);
+}
+.sig-modal-title { font-weight: bold; margin-bottom: 12px; font-size: 16px; }
+.sig-modal canvas {
+    display: block; width: 100%; height: 220px;
+    border: 1px solid #999; border-radius: 6px; background: #fff; touch-action: none;
+}
+.sig-actions { display: grid; grid-template-columns: 1fr 1fr 1.3fr; gap: 8px; margin-top: 14px; }
+.sig-actions button {
+    display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+    min-height: 44px; padding: 8px 12px; font-size: 14px; cursor: pointer;
+    border: 1px solid #bbb; border-radius: 6px; background: #fff;
+}
+.sig-actions .primary { color: #1c1a17; font-weight: bold; border-color: #e08600; background: #e08600; }
+body.modal-open { overflow: hidden; }
+
+/* Notifikasi kecil di atas (versi mini toast.js aplikasi, karena halaman ini tidak memuat style.css) */
+.mini-toast {
+    position: fixed; top: 12px; left: 50%; z-index: 1100; transform: translateX(-50%);
+    display: flex; align-items: center; gap: 8px; width: max-content; max-width: calc(100vw - 24px);
+    padding: 10px 14px; font-size: 14px; background: #fff; color: #1c1c1a;
+    border: 1px solid #e2e1dc; border-left: 4px solid #b45309; border-radius: 6px;
+    box-shadow: 0 10px 30px rgba(0, 0, 0, .16);
+}
+.mini-toast[hidden] { display: none; }
+.mini-toast::before { width: 18px; height: 18px; color: #b45309; }
+
+/* HP: popup muncul dari bawah, kanvas mengisi sisa layar */
+@media (max-width: 600px) {
+    .sig-grid { gap: 24px; }
+    .sig-box { width: 100%; max-width: 320px; }
+    .sig-overlay { align-items: flex-end; padding: 0; }
+    .sig-modal {
+        width: 100%; height: 70dvh; max-height: 70dvh;
+        display: flex; flex-direction: column; padding: 16px; border-radius: 16px 16px 0 0;
+    }
+    .sig-modal canvas { flex: 1 1 0; height: 0; min-height: 0; }
+    .sig-actions { grid-template-columns: 1fr 1fr; }
+    .sig-actions button { font-size: 16px; }
+    .sig-actions .primary { grid-column: 1 / -1; }
+}
+
+@media print {
+    .sig-overlay, .sig-placeholder, .sig-name-input { display: none !important; }
+    .sig-pad-wrap { border: none; cursor: default; }
+    .sig-name-print { display: block; }
+    /* Tiga kotak muat sebaris di A4. */
+    .sig-grid { flex-wrap: nowrap; gap: 30px; }
+    .sig-box { flex: 0 1 260px; width: auto; min-width: 0; }
+}

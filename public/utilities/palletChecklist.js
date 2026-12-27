@@ -17,6 +17,8 @@ import { openPopup, closePopup } from "./popups.js";
 //   });                                           // return false = popup tetap terbuka
 //
 // Hanya satu pallet -> langsung dicentang.
+// pallet.picking_list (hanya dari menu Outbound) = kode picking list terbuka yang memakai pallet
+// itu, tampil sebagai tanda di kolom Bin.
 export function openPalletChecklist({ title, hint = '', pallets, showItem = false, isPreselected = () => false, onAdd }){
     const checked = new Set(); // index di array pallets
     pallets.forEach((pallet, index) => {
@@ -48,7 +50,7 @@ export function openPalletChecklist({ title, hint = '', pallets, showItem = fals
                             <td class="num">${escapeHtml(pallet.pallet_number)}</td>
                             <td class="wrap">${escapeHtml(pallet.supplier)}</td>
                             <td>${escapeHtml(pallet.batch ?? '')}</td>
-                            <td>${escapeHtml(pallet.bin)}</td>
+                            <td>${escapeHtml(pallet.bin)}${pallet.picking_list ? ` <span class="badge badge-short">${escapeHtml(pallet.picking_list)}</span>` : ''}</td>
                             <td class="num">${formatNumber(pallet.qty_actual)}</td>
                             <td>${escapeHtml(pallet.uom_fisik)}</td>
                             <td class="num">${formatQtySap(pallet.qty_sap)}</td>

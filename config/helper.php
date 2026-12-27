@@ -97,6 +97,11 @@ function generateTxnId(PDO $conn, string $transactionType): string {
     return $prefix . str_pad((string) ($count + 1), 4, '0', STR_PAD_LEFT);
 }
 
+// Identitas pallet sebagai satu teks, untuk kunci array: item_code|exp_date|pallet_number.
+function palletKey($itemCode, $expDate, $palletNumber): string {
+    return trim((string) $itemCode) . '|' . trim((string) $expDate) . '|' . (int) $palletNumber;
+}
+
 // "a, b,,c " -> ['a', 'b', 'c']  (untuk filter yang bisa diisi banyak nilai dipisah koma)
 function splitList(string $value): array {
     return array_values(array_filter(
@@ -126,9 +131,10 @@ function formatNumber($value): string {
     return rtrim(rtrim($text, '0'), ',');               // buang nol & koma di belakang
 }
 
-// Qty SAP selalu tampil 4 desimal: "5325" -> "5.325,0000". Pasangan formatQtySap() di tools.js.
+// Qty SAP tampil tanpa nol di belakang koma: "5325.0000" -> "5.325", "35.5000" -> "35,5". Angkanya
+// tidak dibulatkan (tetap sampai 4 desimal kalau ada). Pasangan formatQtySap() di tools.js.
 function formatQtySap($value): string {
-    return number_format((float) $value, QTY_SAP_DECIMALS, ',', '.');
+    return formatNumber($value);
 }
 
 // =========================================================
@@ -147,8 +153,8 @@ const SESSION_IDLE_SECONDS = 8 * 60 * 60;
 //   - browser: daftar ini dikirim saat login, navbar hanya menampilkan menu yang boleh
 // Menambah role (mis. viewer yang hanya boleh melihat) cukup menambah satu baris di sini.
 const ROLE_PAGES = [
-    'admin'    => ['dashboard', 'inbound', 'outbound', 'bintobin', 'retur', 'transactions', 'stock', 'material', 'user'],
-    'operator' => ['dashboard', 'inbound', 'outbound', 'bintobin', 'retur', 'transactions', 'stock'],
+    'admin'    => ['dashboard', 'inbound', 'outbound', 'bintobin', 'retur', 'pickinglist', 'transactions', 'stock', 'material', 'user'],
+    'operator' => ['dashboard', 'inbound', 'outbound', 'bintobin', 'retur', 'pickinglist', 'transactions', 'stock'],
 ];
 
 // Batas panjang password. Maksimal 72 karena bcrypt (password_hash) diam-diam
@@ -175,8 +181,9 @@ function canAccess(string $role, string $page): bool {
 // Polanya sama dengan ROLE_PAGES (role tanpa baris di sini = tidak punya aksi khusus), dan
 // daftarnya juga dikirim ke browser saat login (canDo() di auth.js, hanya untuk tampilan).
 //   edit-exp = ganti exp date pallet di popup detail Stock Overview (StockRemark.php)
+//   manage-picking = buat & tutup picking list, dan melihat tab Selesai (PickingListController.php)
 const ROLE_ACTIONS = [
-    'admin' => ['edit-exp', 'edit-batch'],
+    'admin' => ['edit-exp', 'edit-batch', 'manage-picking'],
 ];
 
 function canDo(string $role, string $action): bool {

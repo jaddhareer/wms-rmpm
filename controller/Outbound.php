@@ -16,85 +16,38 @@ if (count($items) === 0) {
 $db = new Database();
 $conn = $db->getConnection();
 
-// Tujuan outbound, SAMA dengan pilihan "Outbound To" di public/pages/outbound.js (ubah keduanya).
-// OTHER = barang keluar karena alasan lain (mis. rusak). Alasannya wajib ditulis di remark.
-// PRODUKSI sudah tidak dipakai untuk outbound baru, tapi tetap ada di ledger lama (dan Retur
-// dokumen lama tetap jalan, karena Retur membaca tujuannya dari ledger, bukan dari daftar ini).
-$allowedDestinations = ['FERMENTASI', 'DRYING', 'PACKAGING', 'PROPAGATION', 'QUALITY', 'OTHER'];
+// Pallet yang sudah masuk picking list terbuka tetap BOLEH dikeluarkan dari sini, tapi operator
+// diperingatkan dulu: browser menampilkan konfirmasi, lalu mengirim ulang dengan ?picking_ok=1.
+// Dicek saat Submit (bukan hanya saat pallet dipilih), karena daftar bisa dibuat di antaranya.
+if (($_GET['picking_ok'] ?? '') !== '1') {
+    $reserved = (new PickingList($conn))->reservedMap();
+    $conflicts = [];
+
+    foreach ($items as $item) {
+        $key = palletKey($item['item_code'] ?? '', $item['exp_date'] ?? '', $item['pallet_number'] ?? 0);
+        if (isset($reserved[$key])) {
+            $conflicts[] = "pallet " . (int) $item['pallet_number'] . " item {$item['item_code']} exp {$item['exp_date']} ({$reserved[$key]})";
+        }
+    }
+
+    if ($conflicts) {
+        jsonResponse([
+            'success'       => false,
+            'needs_confirm' => true,
+            'error'         => 'Sudah masuk picking list: ' . implode(', ', $conflicts),
+        ], 409);
+    }
+}
 
 try {
     $conn->beginTransaction();
 
     $transactionCode = generateTxnId($conn, 'OUTBOUND');
 
+    // Aturan per pallet (cek stok, qty SAP, ledger) ada di library/outbound.php,
+    // dipakai bersama dengan Submit Picking List.
     foreach ($items as $index => $item) {
-        $row = $index + 1;
-
-        // Dari operator cukup: identitas pallet, qty, tujuan, remark.
-        // Sisanya (bin asal, sisa stok) dibaca dari database.
-        $itemCode     = sanitize($item['item_code'] ?? '');
-        $expDate      = sanitize($item['exp_date'] ?? '');
-        $palletNumber = (int) ($item['pallet_number'] ?? 0);
-        $qtyActual    = (float) ($item['qty_actual'] ?? 0);
-        $destination  = strtoupper(sanitize($item['destination'] ?? ''));
-        $remark       = sanitize($item['remark'] ?? '');
-
-        if ($itemCode === '' || $expDate === '' || $palletNumber <= 0) {
-            throw new Exception("Baris $row: identitas pallet tidak lengkap");
-        }
-        if ($qtyActual <= 0) {
-            throw new Exception("Baris $row: quantity harus lebih dari 0");
-        }
-        if (!in_array($destination, $allowedDestinations, true)) {
-            throw new Exception("Baris $row: tujuan harus salah satu dari " . implode(', ', $allowedDestinations));
-        }
-        if ($destination === 'OTHER' && $remark === '') {
-            throw new Exception("Baris $row: tujuan OTHER wajib diisi remark (alasan barang keluar)");
-        }
-
-        $stock = new Stock($conn);
-        $stock->setItemCode($itemCode);
-        $stock->setExpDate($expDate);
-        $stock->setPalletNumber($palletNumber);
-
-        $pallet = $stock->findPallet();
-        if (!$pallet) {
-            throw new Exception("Baris $row: pallet $palletNumber ($itemCode, exp $expDate) tidak ditemukan");
-        }
-
-        // Pakai faktor milik pallet ini (yang dicatat saat inbound), bukan default master.
-        // Kalau pallet diambil habis, qty SAP = sisa qty SAP pallet persis. Isi pallet bisa
-        // berasal dari retur yang diisi dalam UoM SAP (mis. 10 KG = 0,273 ROLL), sehingga
-        // qty x faktor tidak selalu sama dengan qty SAP yang tersimpan; tanpa ini stok
-        // bisa tersisa qty fisik 0 tapi qty SAP plus/minus sedikit.
-        $takesAll = abs($qtyActual - (float) $pallet['qty_actual']) < 0.0005;
-        $qtySap = $takesAll
-            ? (float) $pallet['qty_sap']
-            : calculateQtySap($qtyActual, (float) $pallet['conversion_factor']);
-
-        $stock->setQtyActual($qtyActual);
-        $stock->setQtySap($qtySap);
-
-        // Pengaman utama tetap syarat qty_actual >= ? di dalam UPDATE.
-        // Pallet yang sudah habis tetap ada (qty 0), jadi akan gagal di sini dengan "sisa 0".
-        if (!$stock->stockout()) {
-            throw new Exception("Baris $row: stok pallet $palletNumber tidak cukup (sisa {$pallet['qty_actual']})");
-        }
-
-        $transaction = new Transactions($conn);
-        $transaction->setTransactionCode($transactionCode);
-        $transaction->setTransactionType('OUTBOUND');
-        $transaction->setItemCode($itemCode);
-        $transaction->setExpDate($pallet['exp_date']);
-        $transaction->setPalletNumber($palletNumber);
-        $transaction->setBatch($pallet['batch'] ?? null);
-        $transaction->setQtyActual($qtyActual);
-        $transaction->setQtySap($qtySap);
-        $transaction->setSourceBin($pallet['bin']);   // bin asal, dari database
-        $transaction->setDestination($destination);
-        $transaction->setUserId($userId);
-        $transaction->setRemark($remark);
-        $transaction->save();
+        saveOutboundRow($conn, $transactionCode, $userId, $item, 'Baris ' . ($index + 1));
     }
 
     $conn->commit();
@@ -107,4 +60,3 @@ try {
     }
     jsonResponse(['success' => false, 'error' => $e->getMessage()], 400);
 }
-
