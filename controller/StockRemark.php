@@ -82,16 +82,16 @@ $db = new Database();
 $conn = $db->getConnection();
 
 // Satu baris ledger MUTASI untuk pallet ini. $sourceBin / $destinationBin null = sisi itu kosong
-// (dipakai baris keluar / masuk edit exp date).
+// (dipakai baris keluar / masuk edit exp date). $batch wajib dikirim: null = batch kosong / dihapus.
 function saveMutasi(PDO $conn, string $code, int $userId, array $pallet, string $expDate, int $palletNumber,
-                    ?string $sourceBin, ?string $destinationBin, string $remark, ?string $batch = null): void {
+                    ?string $sourceBin, ?string $destinationBin, string $remark, ?string $batch): void {
     $ledger = new Transactions($conn);
     $ledger->setTransactionCode($code);
     $ledger->setTransactionType('MUTASI');
     $ledger->setItemCode($pallet['item_code']);
     $ledger->setExpDate($expDate);
     $ledger->setPalletNumber($palletNumber);
-    $ledger->setBatch($batch ?? ($pallet['batch'] ?? null));
+    $ledger->setBatch($batch);
     $ledger->setQtyActual($pallet['qty_actual']);
     $ledger->setQtySap($pallet['qty_sap']);
     $ledger->setSource('Warehouse RMPM');
@@ -134,7 +134,7 @@ try {
         if ($remarkChanged) {
             $stock->setRemark($remark);
             $stock->updateRemark();
-            saveMutasi($conn, $transactionCode, $userId, $pallet, $expDate, $palletNumber, $bin, $bin, $stockRemark);
+            saveMutasi($conn, $transactionCode, $userId, $pallet, $expDate, $palletNumber, $bin, $bin, $stockRemark, $pallet['batch']);
             $parts[] = 'remark ' . ($remark !== '' ? 'disimpan' : 'dihapus');
         }
         if ($batchChanged) {
@@ -186,7 +186,7 @@ try {
 
     // 3. Ledger: baris keluar (pallet lama) + baris masuk (pallet baru).
     $change = "Edit exp date: dari $expDate ke $newExpDate";
-    saveMutasi($conn, $transactionCode, $userId, $pallet, $expDate, $palletNumber, $bin, null, "$change (jadi pallet $newPallet)");
+    saveMutasi($conn, $transactionCode, $userId, $pallet, $expDate, $palletNumber, $bin, null, "$change (jadi pallet $newPallet)", $pallet['batch']);
     saveMutasi($conn, $transactionCode, $userId, $pallet, $newExpDate, $newPallet, null, $bin, "$change (dari pallet $palletNumber)", $finalBatch);
 
     if ($remarkChanged) {

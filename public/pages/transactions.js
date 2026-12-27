@@ -102,7 +102,7 @@ export function transactions(){
                 <table>
                     <thead>
                         <tr>
-                            <th>ID Transaksi</th><th>Jenis</th><th>Item Code</th><th>Description</th><th>Exp Date</th><th class="num">Pallet</th><th>Batch</th><th>Batch</th>
+                            <th>ID Transaksi</th><th>Jenis</th><th>Item Code</th><th>Description</th><th>Exp Date</th><th class="num">Pallet</th><th>Batch</th>
                             <th>From</th><th>To</th><th class="num">Qty</th><th>UoM</th><th class="num">Qty SAP</th><th>UoM SAP</th>
                             <th>User</th><th>Remark</th><th>Date Time</th>
                         </tr>
